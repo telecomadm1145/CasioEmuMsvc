@@ -103,10 +103,18 @@ android {
             outputFileName = "u8emulator-${variant.name}-${abiName}-v${variant.versionName}.apk"
         }
         variant.mergeAssetsProvider.configure {
-            // Fix: explicitly depend on copyLocaleAssetsTask so locale files
-            // are always present in the generated assets dir before merging.
+            // Fix: explicitly depend on copyLocaleAssets so locale files are
+            // present before assets are merged (avoids implicit dependency warning).
             dependsOn(copyLocaleAssetsTask)
             dependsOn("externalNativeBuild${variant.name.capitalize()}")
+        }
+    }
+
+    // Fix: lintVital tasks use copyLocaleAssets output — declare mustRunAfter
+    // so Gradle task graph is explicit and doesn't fail with implicit_dependency error.
+    tasks.whenTaskAdded { task ->
+        if (task.name.startsWith('lintVital') || task.name.startsWith('generateReleaseLintVitalReportModel')) {
+            task.mustRunAfter(copyLocaleAssetsTask)
         }
     }
 
