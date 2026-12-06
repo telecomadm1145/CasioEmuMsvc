@@ -194,9 +194,7 @@ git submodule update --init --recursive
 
 ## 💬 Community & Feedback
 
-- 💬 **Discord**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
 - 💬 **Discord ios**: [discord.gg/tEMNCgBGeB](https://discord.gg/tEMNCgBGeB)
-- 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
-- 📧 **Email ios**: [khaiphu2015@gmail.com](mailto:khaiphu2015@gmail.com)
-- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)
 - 🐛 **Issues ios**: [GitHub Issues](https://github.com/pkdev-en/CasioEmuMsvc-ios/issues)
+- 📧 **Email ios**: [pkdevvn@gmail.com](mailto:pkdevvn@gmail.com)
+- 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
