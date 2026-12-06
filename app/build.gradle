@@ -103,6 +103,9 @@ android {
             outputFileName = "u8emulator-${variant.name}-${abiName}-v${variant.versionName}.apk"
         }
         variant.mergeAssetsProvider.configure {
+            // Fix: explicitly depend on copyLocaleAssetsTask so locale files
+            // are always present in the generated assets dir before merging.
+            dependsOn(copyLocaleAssetsTask)
             dependsOn("externalNativeBuild${variant.name.capitalize()}")
         }
     }
