@@ -900,6 +900,24 @@ add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
     ${ASSET_DIR}/locales
 )
 
+# Fix: copy locale files into ASSET_DIR for macOS (.app bundle) and Android.
+# The Windows/Linux branch above has its own foreach; this covers APPLE and ANDROID.
+if(APPLE AND BUILD_EXECUTABLE AND NOT IOS)
+    foreach(FILE_PATH ${LOCALE_FILES})
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${FILE_PATH}
+            ${ASSET_DIR}/locales/)
+    endforeach()
+elseif(ANDROID)
+    foreach(FILE_PATH ${LOCALE_FILES})
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${FILE_PATH}
+            ${ASSET_DIR}/locales/)
+    endforeach()
+endif()
+
 if(NOT WIN32 AND NOT ANDROID AND NOT IOS AND NOT APPLE AND NOT CASIOEMU_WEB)
     if(BUILD_EXECUTABLE)
         target_link_options(${TARGET_NAME} PRIVATE "-static-libgcc" "-static-libstdc++")
