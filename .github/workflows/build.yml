@@ -34,9 +34,9 @@ jobs:
   build:
     if: >-
       github.event_name != 'workflow_dispatch' ||
-      github.event.inputs.target != 'web'
+      (github.event.inputs.target != 'web' && github.event.inputs.target != 'ios')
     strategy:
-      matrix: ${{ fromJSON(github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'windows-x64' && '{"include":[{"platform":"windows","platform_arch":"x64","os":"windows-latest","name":"Windows-x64"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'windows-x86' && '{"include":[{"platform":"windows","platform_arch":"x86","os":"windows-latest","name":"Windows-x86"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'android' && '{"include":[{"platform":"android","os":"ubuntu-latest","name":"Android"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'linux' && '{"include":[{"platform":"linux","os":"ubuntu-latest","name":"Linux-x64"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'macos' && '{"include":[{"platform":"macos","os":"macos-latest","name":"macOS-universal"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'ios' && '{"include":[{"platform":"ios","os":"macos-latest","name":"iOS"}]}' || '{"include":[{"platform":"windows","platform_arch":"x64","os":"windows-latest","name":"Windows-x64"},{"platform":"windows","platform_arch":"x86","os":"windows-latest","name":"Windows-x86"},{"platform":"android","os":"ubuntu-latest","name":"Android"},{"platform":"linux","os":"ubuntu-latest","name":"Linux-x64"},{"platform":"macos","os":"macos-latest","name":"macOS-universal"},{"platform":"ios","os":"macos-latest","name":"iOS"}]}') }}
+      matrix: ${{ fromJSON(github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'windows-x64' && '{"include":[{"platform":"windows","platform_arch":"x64","os":"windows-latest","name":"Windows-x64"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'windows-x86' && '{"include":[{"platform":"windows","platform_arch":"x86","os":"windows-latest","name":"Windows-x86"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'android' && '{"include":[{"platform":"android","os":"ubuntu-latest","name":"Android"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'linux' && '{"include":[{"platform":"linux","os":"ubuntu-latest","name":"Linux-x64"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'macos' && '{"include":[{"platform":"macos","os":"macos-latest","name":"macOS-universal"}]}' || '{"include":[{"platform":"windows","platform_arch":"x64","os":"windows-latest","name":"Windows-x64"},{"platform":"windows","platform_arch":"x86","os":"windows-latest","name":"Windows-x86"},{"platform":"android","os":"ubuntu-latest","name":"Android"},{"platform":"linux","os":"ubuntu-latest","name":"Linux-x64"},{"platform":"macos","os":"macos-latest","name":"macOS-universal"}]}') }}
     
     runs-on: ${{ matrix.os }}
     name: Build ${{ matrix.name }}
@@ -258,104 +258,6 @@ jobs:
           build/CasioEmuMsvc/roms.db
         if-no-files-found: error
     
-    - name: Setup certficate for iOS build
-      if: matrix.platform == 'ios'
-      run: |
-        security create-keychain -p "" build.keychain
-        security unlock-keychain -p "" build.keychain
-    
-        security set-keychain-settings -lut 21600 build.keychain
-        security list-keychains -d user -s build.keychain
-        security default-keychain -s build.keychain
-    
-        security import iOSResources/export_anar.p12 \
-          -k build.keychain \
-          -P "1234" \
-          -A \
-          -T /usr/bin/codesign
-    
-        security set-key-partition-list \
-          -S apple-tool:,apple: \
-          -s \
-          -k "" \
-          build.keychain
-        
-        mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-        cp iOSResources/export_anar.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/
-    
-    - name: Build for iOS
-      if: matrix.platform == 'ios'
-      run: |
-        set -e
-
-        rm -rf build
-
-        cmake -S . -B build -G Xcode \
-          -DCMAKE_SYSTEM_NAME=iOS \
-          -DCMAKE_OSX_SYSROOT=iphoneos \
-          -DCMAKE_OSX_ARCHITECTURES=arm64 \
-          -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
-          -DBUILD_EXECUTABLE=ON \
-          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
-          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO \
-          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY="" \
-          -DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM="4Z7V3V3G9R" \
-          -DCMAKE_CXX_STANDARD=20 \
-          -DSDL_TESTS=OFF \
-          -DSDL_DISABLE_INSTALL=ON \
-          -DSDL2IMAGE_TESTS=OFF \
-          -DSDL2IMAGE_INSTALL=OFF
-
-        cmake --build build --config Release --parallel 6
-
-    - name: Create .ipa
-      if: matrix.platform == 'ios'
-      run: |
-        set -e
-
-        APP=$(find build -type d -name "*.app" | head -n 1)
-        echo "Found app: $APP"
-
-        # Find signing identity from keychain (use first available Distribution or Developer cert)
-        IDENTITY=$(security find-identity -v -p codesigning build.keychain \
-          | grep -E '"[^"]+"' -o | head -n 1 | tr -d '"')
-
-        if [ -z "$IDENTITY" ]; then
-          echo "No identity found in build.keychain, falling back to ad-hoc signing"
-          IDENTITY="-"
-        fi
-
-        echo "Signing with identity: $IDENTITY"
-
-        if /usr/bin/codesign --force --sign "$IDENTITY" "$APP"; then
-          echo "Signing succeeded"
-        else
-          echo "Signing failed, continuing with unsigned app"
-        fi
-
-        mkdir -p build/Payload
-        rm -rf build/Payload/*
-        cp -R "$APP" build/Payload/
-
-        cd build
-        zip -r CasioEmuMsvc.ipa Payload
-        cd ..
-        
-    - name: upload build ios
-      if: always() && matrix.platform == 'ios'
-      uses: actions/upload-artifact@v7
-      with:
-        path: build/CasioEmuMsvc.ipa
-        retention-days: 1
-        archive: false
-    - name: upload build failed ios
-      if: failure() && matrix.platform == 'ios'
-      uses: actions/upload-artifact@v7
-      with:
-        path: build/CasioEmuMsvc.ipa
-        retention-days: 1
-        archive: false
-    
     - name: Dump CMake error
       if: failure()
       shell: bash
@@ -389,6 +291,116 @@ jobs:
       with:
         path: build/CasioEmuMsvc/CasioEmuMsvc-macos.zip
         if-no-files-found: error
+        archive: false
+
+  build-ios:
+    runs-on: macos-latest
+    name: Build iOS
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      github.event.inputs.target == 'all' ||
+      github.event.inputs.target == 'ios'
+    timeout-minutes: 120
+
+    steps:
+    - name: Checkout (no submodules)
+      uses: actions/checkout@v7
+      with:
+        submodules: false
+
+    # Checkout submodules manually — skip sentry-native (not needed on iOS,
+    # it pulls hundreds of sub-submodules and causes checkout to time out).
+    - name: Checkout submodules (skip sentry-native)
+      run: |
+        git submodule init
+        git submodule update --depth=1 SDL
+        git submodule update --depth=1 SDL_image
+        git submodule update --depth=1 discord-rpc
+        git submodule update --depth=1 --recursive CasioEmuMsvc/third_party/asmjit
+
+    - name: Patch SDL_image CMakeLists for iOS ImageIO frameworks
+      run: cp patches/SDL_image_CMakeLists.txt SDL_image/CMakeLists.txt
+
+    - name: Setup certificate for iOS build
+      run: |
+        security create-keychain -p "" build.keychain
+        security unlock-keychain -p "" build.keychain
+        security set-keychain-settings -lut 21600 build.keychain
+        security list-keychains -d user -s build.keychain
+        security default-keychain -s build.keychain
+
+        security import iOSResources/export_anar.p12 \
+          -k build.keychain \
+          -P "1234" \
+          -A \
+          -T /usr/bin/codesign
+
+        security set-key-partition-list \
+          -S apple-tool:,apple: \
+          -s \
+          -k "" \
+          build.keychain
+
+        mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+        cp iOSResources/export_anar.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/
+
+    - name: Build for iOS
+      run: |
+        set -e
+        rm -rf build
+        cmake -S . -B build -G Xcode \
+          -DCMAKE_SYSTEM_NAME=iOS \
+          -DCMAKE_OSX_SYSROOT=iphoneos \
+          -DCMAKE_OSX_ARCHITECTURES=arm64 \
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+          -DBUILD_EXECUTABLE=ON \
+          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO \
+          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY="" \
+          -DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM="4Z7V3V3G9R" \
+          -DCMAKE_CXX_STANDARD=20 \
+          -DSDL_TESTS=OFF \
+          -DSDL_DISABLE_INSTALL=ON \
+          -DSDL2IMAGE_TESTS=OFF \
+          -DSDL2IMAGE_INSTALL=OFF \
+          -DSENTRY_BACKEND=none \
+          -DSENTRY_TRANSPORT=none
+        cmake --build build --config Release --parallel 6
+
+    - name: Create .ipa
+      if: always()
+      run: |
+        set -e
+        APP=$(find build -type d -name "*.app" | head -n 1)
+        echo "Found app: $APP"
+
+        IDENTITY=$(security find-identity -v -p codesigning build.keychain \
+          | grep -E '"[^"]+"' -o | head -n 1 | tr -d '"')
+        if [ -z "$IDENTITY" ]; then
+          echo "No identity found, falling back to ad-hoc signing"
+          IDENTITY="-"
+        fi
+        echo "Signing with identity: $IDENTITY"
+
+        /usr/bin/codesign --force --sign "$IDENTITY" "$APP" || echo "Signing failed, continuing"
+
+        mkdir -p build/Payload
+        rm -rf build/Payload/*
+        cp -R "$APP" build/Payload/
+        cd build && zip -r CasioEmuMsvc.ipa Payload
+
+    - name: Dump CMake error
+      if: failure()
+      run: |
+        find . -name "CMakeError.log" -exec cat {} \;
+        find . -name "CMakeOutput.log" -exec cat {} \;
+
+    - name: Upload iOS build
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        path: build/CasioEmuMsvc.ipa
+        retention-days: 1
         archive: false
 
   web-build:
@@ -452,7 +464,7 @@ jobs:
 
   release:
     name: Create Release
-    needs: [build, web-build]
+    needs: [build, build-ios, web-build]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/stable'
 
