@@ -382,6 +382,11 @@ static CodeViewer* CreateDebuggerGuiWindows() {
 		bool is_calculator = (item->name && strcmp(item->name, "Calculator") == 0);
 		item->open = is_calculator;
 	}
+#else
+	// Desktop: open all windows by default (they dock as tabs)
+	for (auto item : windows) {
+		item->open = true;
+	}
 #endif
 
 	return 0;
