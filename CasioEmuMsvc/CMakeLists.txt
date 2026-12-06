@@ -861,7 +861,15 @@ endif()
 file(GLOB LOCALE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.lc")
 
 if(ANDROID)
-    set(ASSET_DIR ${CMAKE_SOURCE_DIR}/app/src/main/assets)
+    # Android: locale files are handled by Gradle's copyLocaleAssetsTask.
+    # CMake must NOT copy them into app/src/main/assets/locales/ — doing so
+    # creates a second asset source set that conflicts with the generated one
+    # and causes "Duplicate resources" errors during mergeReleaseAssets.
+    # roms.db is still copied here since Gradle doesn't handle it.
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/roms.db
+        ${CMAKE_SOURCE_DIR}/app/src/main/assets/roms.db || ${CMAKE_COMMAND} -E true)
 elseif(APPLE AND BUILD_EXECUTABLE AND NOT IOS)
     set(ASSET_DIR $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/Contents/Resources)
 elseif(IOS AND BUILD_EXECUTABLE)
@@ -879,43 +887,13 @@ elseif(BUILD_EXECUTABLE AND NOT CASIOEMU_WEB)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_CURRENT_SOURCE_DIR}/roms.db
         $<TARGET_FILE_DIR:${TARGET_NAME}>/roms.db || ${CMAKE_COMMAND} -E true)
-else()
-    set(ASSET_DIR $<TARGET_FILE_DIR:${TARGET_NAME}>)
-    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_SOURCE_DIR}/app/src/main/assets/locales)
-    foreach(FILE_PATH ${LOCALE_FILES})
-        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${FILE_PATH}
-            ${CMAKE_SOURCE_DIR}/app/src/main/assets/locales/)
-    endforeach()
-    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${CMAKE_CURRENT_SOURCE_DIR}/roms.db
-        ${CMAKE_SOURCE_DIR}/app/src/main/assets/roms.db || ${CMAKE_COMMAND} -E true)
 endif()
 
-add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory
-    ${ASSET_DIR}/locales
-)
-
-# Fix: copy locale files into ASSET_DIR for macOS (.app bundle) and Android.
-# The Windows/Linux branch above has its own foreach; this covers APPLE and ANDROID.
-if(APPLE AND BUILD_EXECUTABLE AND NOT IOS)
-    foreach(FILE_PATH ${LOCALE_FILES})
-        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${FILE_PATH}
-            ${ASSET_DIR}/locales/)
-    endforeach()
-elseif(ANDROID)
-    foreach(FILE_PATH ${LOCALE_FILES})
-        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${FILE_PATH}
-            ${ASSET_DIR}/locales/)
-    endforeach()
+if(APPLE AND BUILD_EXECUTABLE)
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+        ${ASSET_DIR}/locales
+    )
 endif()
 
 if(NOT WIN32 AND NOT ANDROID AND NOT IOS AND NOT APPLE AND NOT CASIOEMU_WEB)
