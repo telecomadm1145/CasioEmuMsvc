@@ -55,10 +55,7 @@ After running this command, you can simply double-click the app to open it norma
 
 ## 💬 Community
 
-- 💬 **Discord**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
 - 💬 **Discord ios**: [discord.gg/hCEBVQMcmX](https://discord.gg/hCEBVQMcmX)
-- 💬 **Discord ios(secondary)**: [discord.gg/tEMNCgBGeB](https://discord.gg/tEMNCgBGeB)
-- 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
 - 📧 **Email ios**: [khaiphu2015@gmail.com](mailto:khaiphu2015@gmail.com)
-- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)
 - 🐛 **Issues ios**: [GitHub Issues](https://github.com/pkdev-en/CasioEmuMsvc-ios/issues)
+- 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
