@@ -244,7 +244,7 @@ static void RenderDebuggerGuiWindows() {
 	auto& tm = ThemeManager::Instance();
 	float safeAreaPadding = tm.padding * 1.5f;
 #ifdef __IOS__
-	float safeAreaTop = getSafeAreaTop();
+	float safeAreaTop = getSafeTop();
 #else
 	float safeAreaTop = 0.0f;
 #endif
