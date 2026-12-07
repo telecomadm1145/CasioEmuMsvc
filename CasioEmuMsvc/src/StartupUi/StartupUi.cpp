@@ -2370,13 +2370,31 @@ StartupSelection sui_loop() {
 			if (once && !std::filesystem::exists("locale.txt")) {
 				if (languages.empty()) {
 					const std::string locales_dir = "./locales/";
+#if defined(__ANDROID__)
+					// Android assets cannot be listed via directory_iterator.
+					// build.gradle writes locales/index.txt with one "<stem>.lc" per line.
+					const std::string index_path = locales_dir + "index.txt";
+					if (std::filesystem::exists(index_path)) {
+						std::ifstream idx(index_path);
+						std::string line;
+						while (std::getline(idx, line)) {
+							if (!line.empty()) {
+								auto dot = line.rfind(".lc");
+								if (dot != std::string::npos && dot == line.size() - 3)
+									line = line.substr(0, dot);
+								languages.push_back(line);
+							}
+						}
+					}
+#else
 					if (std::filesystem::exists(locales_dir)) {
 						for (const auto& entry : std::filesystem::directory_iterator(locales_dir)) {
-							if (entry.is_regular_file()) {
+							if (entry.is_regular_file() && entry.path().extension() == ".lc") {
 								languages.push_back(entry.path().stem().string());
 							}
 						}
 					}
+#endif
 					if (languages.empty()) {
 						languages.push_back("en_US");
 					}
