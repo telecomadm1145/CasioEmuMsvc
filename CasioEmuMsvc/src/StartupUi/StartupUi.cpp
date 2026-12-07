@@ -849,7 +849,7 @@ static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const
 
 	return true;
 }
-#elif defined(IOS)
+#elif defined(__IOS__)
 static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const std::string& shortcut_name, const std::string& icon_path_str) {
 	// Home Screen Quick Action (long-press the app's own icon to see it)
 	// via UIApplication.shortcutItems -- a fully native, synchronous,
@@ -1599,7 +1599,7 @@ namespace casioemu {
 			}
 			auto& io = ImGui::GetIO();
 
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
 			ThemeManager::Instance().UpdateUIScale();
 			auto& tm = ThemeManager::Instance();
 			float scaledWidth = tm.windowWidth;
@@ -1631,7 +1631,7 @@ namespace casioemu {
 			float buttonWidth = 200.0f;
 #endif
 			ImGui::Begin("StartupUI.Title"_lc);
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
 			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padding, padding));
 			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(padding * 1.5f, padding));
 			ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, ImVec2(padding, padding * 0.5f));
@@ -1684,21 +1684,21 @@ namespace casioemu {
 				ImGui::OpenPopup("StartupUI.EnterPassword"_lc);
 			}
 
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
 			ImGui::SetNextWindowSize(ImVec2(contentWidth * 0.8f, 0));
 #endif
 
 			if (ImGui::BeginPopupModal("StartupUI.EnterPassword"_lc, NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
 				ImGui::TextUnformatted("StartupUI.PasswordPopupHint"_lc);
 
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
 				float inputWidth = ImGui::GetContentRegionAvail().x - padding * 2;
 				ImGui::PushItemWidth(inputWidth);
 #endif
 
 				ImGui::InputText("##password", password, IM_ARRAYSIZE(password), ImGuiInputTextFlags_Password);
 
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
 				ImGui::PopItemWidth();
 #endif
 
@@ -1706,7 +1706,7 @@ namespace casioemu {
 					ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Password incorrect. Please try again.");
 				}
 
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
 				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padding, buttonHeight * 0.25f));
 #endif
 				if (ImGui::Button("Button.Positive"_lc)) {
@@ -1738,7 +1738,7 @@ namespace casioemu {
 					ImGui::CloseCurrentPopup();
 				}
 
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
 				ImGui::PopStyleVar();
 #endif
 
@@ -1746,7 +1746,7 @@ namespace casioemu {
 			}
 
 			if (loading) {
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
 				ImGui::PopStyleVar(3);
 #endif
 				ImGui::End();
@@ -1834,7 +1834,7 @@ namespace casioemu {
 				ImGui::Separator();
 				ImGui::Spacing();
 
-#if defined(IOS)
+#if defined(__IOS__)
 				if (ImGui::Button("StartupUI.CreateQuickAction"_lc, ImVec2(160, 0))) {
 #else
 				if (ImGui::Button("Button.Positive"_lc, ImVec2(120, 0))) {
@@ -1864,7 +1864,7 @@ namespace casioemu {
 						ImGui::CloseCurrentPopup();
 					}
 				}
-#if defined(IOS)
+#if defined(__IOS__)
 				ImGui::SameLine();
 				if (ImGui::Button("StartupUI.CreateHomeScreenIcon"_lc, ImVec2(200, 0))) {
 					std::string name_str = shortcut_name;
@@ -1902,7 +1902,7 @@ namespace casioemu {
 				ImGui::EndPopup();
 			}
 
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
 			ImGui::PopStyleVar(3);
 #endif
 			ImGui::End();
@@ -2067,7 +2067,7 @@ namespace casioemu {
 				}
 				else {
 					if (ImGui::MenuItem("StartupUI.Launch"_lc)) {
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
 						ThemeManager::Instance().LoadSettings();
 #endif
 						selected_path = model.path;
