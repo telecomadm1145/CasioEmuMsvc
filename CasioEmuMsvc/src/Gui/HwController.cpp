@@ -33,7 +33,7 @@ void HwController::RenderCore() {
 		m_emu->mirror_as_tab.store(mirror_as_tab);
 	}
 
-#if !defined(__ANDROID__) && !defined(IOS)
+#if !defined(__ANDROID__) && !defined(__IOS__)
 	bool calc_as_tab = m_emu->calculator_as_tab.load();
 	if (ImGui::Checkbox("Calculator Tab", &calc_as_tab)) {
 		m_emu->calculator_as_tab.store(calc_as_tab);
