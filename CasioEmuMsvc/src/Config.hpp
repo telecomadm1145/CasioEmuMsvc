@@ -4,7 +4,7 @@
 #include <TargetConditionals.h>
 
 #if TARGET_OS_IPHONE
-    #ifndef IOS
+    #ifndef __IOS__
     #define IOS
     #endif
     #ifndef __IOS__
@@ -17,7 +17,7 @@
 
 // Touch-first platforms (Android + iOS). Use this instead of checking __ANDROID__
 // alone when something is about the touch/mobile UI rather than Android internals.
-#if defined(__ANDROID__) || defined(__IOS__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__) || defined(__IOS__)
     #ifndef CASIOEMU_MOBILE
     #define CASIOEMU_MOBILE 1
     #endif
@@ -80,7 +80,7 @@
 #endif 
 
 // #define SINGLE_WINDOW
-#if !defined(SINGLE_WINDOW) && (defined(__ANDROID__) || defined(IOS))
+#if !defined(SINGLE_WINDOW) && (defined(__ANDROID__) || defined(__IOS__))
 #define SINGLE_WINDOW
 #endif
 
