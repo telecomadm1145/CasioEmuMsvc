@@ -17,7 +17,6 @@
 
 ---
 
-
 ## Tổng quan
 
 **CasioEmuMsvc** là trình giả lập hiệu suất cao kiêm bộ công cụ kỹ thuật đảo ngược dành cho máy tính Casio sử dụng dòng vi điều khiển **nX-U8/100** và **nX-U16/100**. Ngoài khả năng mô phỏng đầy đủ, nó còn cung cấp debugger tương tác, disassembler, quản lý snapshot và giao diện plugin hỗ trợ AI.
@@ -188,7 +187,6 @@ git submodule update --init --recursive
 
 ## 💬 Cộng đồng & Phản hồi
 
-- 💬 **Discord iOS**: [discord.gg/tEMNCgBGeB](https://discord.gg/tEMNCgBGeB)
-- 🐛 **Issues iOS**: [GitHub Issues](https://github.com/pkdev-en/CasioEmuMsvc-ios/issues)
-- 📧 **Email iOS**: [pkdevvn@gmail.com](mailto:pkdevvn@gmail.com)
+- 💬 **Discord**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
 - 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)

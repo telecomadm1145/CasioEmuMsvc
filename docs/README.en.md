@@ -16,11 +16,6 @@
 </div>
 
 ---
-> [!IMPORTANT]
-> **iOS support is currently unavailable as a pre-built release.**
-> There is no Xcode build at this time. iOS builds are only generated via **GitHub Actions** and are not distributed as ready-to-install packages. You will need to build from source using the workflow files provided in the repository.
-
----
 
 ## Overview
 
@@ -194,7 +189,6 @@ git submodule update --init --recursive
 
 ## 💬 Community & Feedback
 
-- 💬 **Discord ios**: [discord.gg/tEMNCgBGeB](https://discord.gg/tEMNCgBGeB)
-- 🐛 **Issues ios**: [GitHub Issues](https://github.com/pkdev-en/CasioEmuMsvc-ios/issues)
-- 📧 **Email ios**: [pkdevvn@gmail.com](mailto:pkdevvn@gmail.com)
+- 💬 **Discord**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
 - 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)

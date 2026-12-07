@@ -17,13 +17,6 @@
 
 ---
 
-
-> [!IMPORTANT]
-> **目前暂无预构建版本的 iOS 支持。**
-> 目前没有 Xcode 版本。iOS 版本仅通过 **GitHub Actions** 生成，不以可直接安装的软件包形式分发。您需要使用仓库中提供的流程文件从源代码进行构建。
-
----
-
 ## 项目简介
 
 **CasioEmuMsvc** 是一款面向卡西欧计算器 **nX-U8/100** 与 **nX-U16/100** 系列 MCU 的高性能模拟器与逆向工程工作台。它不仅能完整运行固件，更提供了调试器、反汇编器、快照管理器以及 AI 驱动的插件接口，是固件开发与分析的利器。
@@ -194,7 +187,6 @@ git submodule update --init --recursive
 
 ## 💬 交流与反馈
 
-- 💬 **Discord iOS**: [discord.gg/tEMNCgBGeB](https://discord.gg/tEMNCgBGeB)
-- 🐛 **反馈与问题 iOS**: [GitHub Issues](https://github.com/pkdev-en/CasioEmuMsvc-ios/issues)
-- 📧 **电子邮箱**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
-- 📧 **电子邮箱 iOS**: [pkdevvn@gmail.com](mailto:pkdevvn@gmail.com)
+- 💬 **Discord 社区**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
+- 📧 **邮件**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)
