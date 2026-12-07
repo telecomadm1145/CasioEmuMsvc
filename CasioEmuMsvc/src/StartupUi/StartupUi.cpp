@@ -2159,9 +2159,21 @@ public:
 };
 class CopyrightWatermark : public UIWindow {
 	std::vector<UIWindow*>* windows3;
+	bool first_render = true;
 
 public:
 	CopyrightWatermark(std::vector<UIWindow*>* windows3) : UIWindow("Copyright Warning"), windows3(windows3) {
+		// sui_loop() docks the "StartupUI.Title" window into the central
+		// dock node of the viewport's DockSpace via SetNextWindowDockID.
+		// Without NoDocking, ImGui also auto-docks THIS window into the
+		// same node, where it ends up hidden *behind* the StartupUI tab
+		// — that's why the Copyright Warning was invisible on both
+		// iOS and Android in this fork even though push_back ran.
+		// NoResize / NoMove / NoCollapse pin the overlay to the screen.
+		flags = ImGuiWindowFlags_NoDocking
+		      | ImGuiWindowFlags_NoResize
+		      | ImGuiWindowFlags_NoMove
+		      | ImGuiWindowFlags_NoCollapse;
 	}
 	void RenderCore() override {
 		ImGui::TextWrapped(startup_copyright_warn);
@@ -2177,9 +2189,31 @@ public:
 	void Render() override {
 		if (!open)
 			return;
-		auto& io = ImGui::GetIO();
-		ImGui::SetNextWindowSize({io.DisplaySize.x, io.DisplaySize.y}, ImGuiCond_Appearing);
-		ImGui::SetNextWindowPos({});
+		// Use the viewport's *Work* rect (already shrunk for the iOS
+		// safe area by sui_loop) so the overlay isn't clipped by the
+		// notch / Dynamic Island / home indicator on iOS. On Android,
+		// Work == DisplaySize, so behaviour is unchanged there.
+		ImGuiViewport* vp = ImGui::GetMainViewport();
+		if (vp && vp->WorkSize.x > 0.0f && vp->WorkSize.y > 0.0f) {
+			ImGui::SetNextWindowSize(vp->WorkSize, ImGuiCond_Always);
+			ImGui::SetNextWindowPos(vp->WorkPos, ImGuiCond_Always);
+		} else {
+			// First-frame fallback (viewport not laid out yet): use the
+			// raw SDL display size so the window still gets a non-zero
+			// size and isn't collapsed to nothing by ImGui.
+			auto& io = ImGui::GetIO();
+			ImGui::SetNextWindowSize({io.DisplaySize.x, io.DisplaySize.y}, ImGuiCond_Always);
+			ImGui::SetNextWindowPos({0.0f, 0.0f}, ImGuiCond_Always);
+		}
+		// Grab focus on the very first render so the overlay is drawn
+		// on top of the docked StartupUI.Title window instead of being
+		// buried under it. Modal popups (LanguageChooser) still go on
+		// top of this — that's expected and they close once a
+		// language is picked.
+		if (first_render) {
+			ImGui::SetNextWindowFocus();
+			first_render = false;
+		}
 		if (ImGui::Begin(name, &open, flags)) {
 			RenderCore();
 		}
