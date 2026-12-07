@@ -2149,12 +2149,8 @@ public:
 		if (!open)
 			return;
 		auto& io = ImGui::GetIO();
-		// Dùng DisplaySize (kích thước SDL window thực tế) thay vì
-		// SDL_GetDisplayUsableBounds — hàm đó trả về bounds tuyệt đối của
-		// màn hình vật lý, sai khi app chạy trong Split View / Slide Over
-		// trên iPadOS hoặc bất kỳ windowed mode nào.
-		ImGui::SetNextWindowSize({io.DisplaySize.x, io.DisplaySize.y}, ImGuiCond_Always);
-		ImGui::SetNextWindowPos({0.0f, 0.0f});
+		ImGui::SetNextWindowSize({io.DisplaySize.x, io.DisplaySize.y}, ImGuiCond_Appearing);
+		ImGui::SetNextWindowPos({});
 		if (ImGui::Begin(name, &open, flags)) {
 			RenderCore();
 		}
@@ -2182,8 +2178,8 @@ public:
 		if (!open)
 			return;
 		auto& io = ImGui::GetIO();
-		ImGui::SetNextWindowSize({io.DisplaySize.x, io.DisplaySize.y}, ImGuiCond_Always);
-		ImGui::SetNextWindowPos({0.0f, 0.0f});
+		ImGui::SetNextWindowSize({io.DisplaySize.x, io.DisplaySize.y}, ImGuiCond_Appearing);
+		ImGui::SetNextWindowPos({});
 		if (ImGui::Begin(name, &open, flags)) {
 			RenderCore();
 		}
