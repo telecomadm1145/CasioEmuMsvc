@@ -37,7 +37,7 @@ public:
 #endif
     }
     const char* name{};
-    bool open = false;
+    bool open = true;
     bool bring_to_front_requested = false;
     ImVec2 inital_size;
     ImGuiWindowFlags flags{};
