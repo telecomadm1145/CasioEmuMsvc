@@ -31,13 +31,24 @@ permissions:
   contents: write
 
 jobs:
+
+  # ───────────────────────────────────────────────────────────
+  # Windows / Android / Linux / macOS
+  # ───────────────────────────────────────────────────────────
   build:
     if: >-
       github.event_name != 'workflow_dispatch' ||
-      (github.event.inputs.target != 'web' && github.event.inputs.target != 'ios')
+      (github.event.inputs.target != 'web' &&
+       github.event.inputs.target != 'ios')
     strategy:
-      matrix: ${{ fromJSON(github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'windows-x64' && '{"include":[{"platform":"windows","platform_arch":"x64","os":"windows-latest","name":"Windows-x64"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'windows-x86' && '{"include":[{"platform":"windows","platform_arch":"x86","os":"windows-latest","name":"Windows-x86"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'android' && '{"include":[{"platform":"android","os":"ubuntu-latest","name":"Android"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'linux' && '{"include":[{"platform":"linux","os":"ubuntu-latest","name":"Linux-x64"}]}' || github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'macos' && '{"include":[{"platform":"macos","os":"macos-latest","name":"macOS-universal"}]}' || '{"include":[{"platform":"windows","platform_arch":"x64","os":"windows-latest","name":"Windows-x64"},{"platform":"windows","platform_arch":"x86","os":"windows-latest","name":"Windows-x86"},{"platform":"android","os":"ubuntu-latest","name":"Android"},{"platform":"linux","os":"ubuntu-latest","name":"Linux-x64"},{"platform":"macos","os":"macos-latest","name":"macOS-universal"}]}') }}
-    
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows, platform_arch: x64, os: windows-latest, name: Windows-x64 }
+          - { platform: windows, platform_arch: x86, os: windows-latest, name: Windows-x86 }
+          - { platform: android, os: ubuntu-latest,  name: Android }
+          - { platform: linux,   os: ubuntu-latest,  name: Linux-x64 }
+          - { platform: macos,   os: macos-latest,   name: macOS-universal }
     runs-on: ${{ matrix.os }}
     name: Build ${{ matrix.name }}
 
@@ -47,18 +58,17 @@ jobs:
       with:
         submodules: recursive
 
-    - name: Patch SDL_image CMakeLists for iOS ImageIO frameworks
-      if: matrix.platform == 'ios'
-      run: cp patches/SDL_image_CMakeLists.txt SDL_image/CMakeLists.txt
-
-    - name: Configure CMake
+    # ── Windows ────────────────────────────────────────────────
+    - name: Configure CMake (Windows)
       if: matrix.platform == 'windows'
-      working-directory: ${{env.GITHUB_WORKSPACE}}
-      run: cmake -S . -B build -A ${{ matrix.platform_arch == 'x86' && 'Win32' || 'x64' }} -DCMAKE_BUILD_TYPE=${{ env.BUILD_CONFIGURATION }} -DBUILD_EXECUTABLE=ON
+      run: >
+        cmake -S . -B build
+        -A ${{ matrix.platform_arch == 'x86' && 'Win32' || 'x64' }}
+        -DCMAKE_BUILD_TYPE=${{ env.BUILD_CONFIGURATION }}
+        -DBUILD_EXECUTABLE=ON
 
-    - name: Build with CMake
+    - name: Build (Windows)
       if: matrix.platform == 'windows'
-      working-directory: ${{env.GITHUB_WORKSPACE}}
       run: cmake --build build --config ${{ env.BUILD_CONFIGURATION }} --parallel
 
     - name: Check Sentry token
@@ -69,7 +79,7 @@ jobs:
           "HAS_SENTRY_TOKEN=true" >> $env:GITHUB_ENV
         } else {
           "HAS_SENTRY_TOKEN=false" >> $env:GITHUB_ENV
-          Write-Host "SENTRY_TOKEN is not configured; skipping PDB upload."
+          Write-Host "SENTRY_TOKEN not configured; skipping PDB upload."
         }
 
     - name: Upload PDBs to Sentry
@@ -78,120 +88,21 @@ jobs:
         SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_TOKEN }}
         SENTRY_ORG: "t5-j7"
         SENTRY_PROJECT: "native"
-        COMMIT_HASH: ${{ github.sha }}
-        RELEASE_TAG: "CasioEmuMsvc@${{ github.sha }}"
       working-directory: build/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
       run: |
-            $sentry_cli = "${{ github.workspace }}\CasioEmuMsvc\sentry-cli.exe"
-            & $sentry_cli debug-files upload -o $env:SENTRY_ORG -p $env:SENTRY_PROJECT .
+        $sentry_cli = "${{ github.workspace }}\CasioEmuMsvc\sentry-cli.exe"
+        & $sentry_cli debug-files upload -o $env:SENTRY_ORG -p $env:SENTRY_PROJECT .
 
-    - name: Upload ${{ matrix.platform_arch }} Build Artifact
+    - name: Upload artifact (Windows)
       if: matrix.platform == 'windows'
       uses: actions/upload-artifact@v7
       with:
         name: Release-${{ matrix.platform_arch }}
         path: build/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
         if-no-files-found: error
-    
-    # ================= MACOS =================
-    - name: Install dependencies (macOS)
-      if: matrix.platform == 'mac'
-      run: |
-        brew install cmake sdl2 sdl2_image ccache ninja
-    
-    - name: Build icons for macOS
-      if: matrix.platform == 'mac'
-      run: |
-        set -e
-    
-        ICONSET=AppIcon.iconset
-        IMG=resources/new-logo.png
-    
-        rm -rf $ICONSET
-        mkdir $ICONSET
-    
-        # generate iconset (macOS standard sizes)
-        sips -z 16 16     "$IMG" --out $ICONSET/icon_16x16.png
-        sips -z 32 32     "$IMG" --out $ICONSET/icon_16x16@2x.png
-    
-        sips -z 32 32     "$IMG" --out $ICONSET/icon_32x32.png
-        sips -z 64 64     "$IMG" --out $ICONSET/icon_32x32@2x.png
-    
-        sips -z 128 128   "$IMG" --out $ICONSET/icon_128x128.png
-        sips -z 256 256   "$IMG" --out $ICONSET/icon_128x128@2x.png
-    
-        sips -z 256 256   "$IMG" --out $ICONSET/icon_256x256.png
-        sips -z 512 512   "$IMG" --out $ICONSET/icon_256x256@2x.png
-    
-        sips -z 512 512   "$IMG" --out $ICONSET/icon_512x512.png
-        sips -z 1024 1024 "$IMG" --out $ICONSET/icon_512x512@2x.png
-    
-        iconutil -c icns $ICONSET -o AppIcon.icns
-        
-        mkdir -p MacResources
-        cp AppIcon.icns MacResources/AppIcon.icns
-        
-        echo "CCACHE_COMPRESS=1" >> $GITHUB_ENV
-        echo "CCACHE_MAXSIZE=400M" >> $GITHUB_ENV
-    
-    - name: Cache ccache
-      uses: actions/cache@v4
-      with:
-        path: ~/.ccache
-        key: mac-ccache-${{ runner.os }}-${{ hashFiles('**/CMakeLists.txt') }}
-    
-    - name: Build for macOS
-      if: matrix.platform == 'mac'
-      env:
-        MACOSX_DEPLOYMENT_TARGET: 11.0
-      run: |
-        cmake -S . -B build \
-        -G Ninja \
-        -DBUILD_EXECUTABLE=ON \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
-        -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
-        -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-        -DCMAKE_CXX_FLAGS="-fdiagnostics-color=always"
-        
-        cmake --build build --parallel 6
-    
-    - name: Show build tree
-      if: matrix.platform == 'mac'
-      run: |
-        echo "---- BUILD TREE ----"
-        ls -R build
-    
-    - name: Create DMG
-      if: matrix.platform == 'mac'
-      run: |
-        cd build
-        APP=$(find . -name "*.app" | head -n 1)
-        echo "Found app: $APP"
-    
-        mkdir dmg
-        cp -r "$APP" dmg/
-        ln -s /Applications dmg/Applications
-        
-        hdiutil create CasioEmuMsvc.dmg \
-          -volname "CasioEmuMsvc" \
-          -srcfolder dmg \
-          -ov \
-          -format UDZO
-    
-    - name: Upload macOS Build Artifact
-      if: matrix.platform == 'mac'
-      uses: actions/upload-artifact@v7
-      with:
-        path: |
-          build/CasioEmuMsvc.dmg
-        # compression-level: 6
-        retention-days: 1
-        archive: false
-    
 
-    - name: Set up JDK 21
+    # ── Android ────────────────────────────────────────────────
+    - name: Set up JDK 21 (Android)
       if: matrix.platform == 'android'
       uses: actions/setup-java@v5
       with:
@@ -199,22 +110,18 @@ jobs:
         distribution: 'temurin'
         cache: gradle
 
-    - name: Grant execute permission to gradlew
+    - name: Build (Android)
       if: matrix.platform == 'android'
-      run: chmod +x gradlew
+      run: |
+        chmod +x gradlew
+        ./gradlew assembleRelease
 
-    - name: Build with Gradle
-      if: matrix.platform == 'android'
-      run: ./gradlew assembleRelease
-
-    - name: Rename APK
+    - name: Rename APKs
       if: matrix.platform == 'android'
       run: |
         SHORT_HASH=$(git rev-parse --short HEAD)
         for apk in app/build/outputs/apk/release/*.apk; do
-          if [ -f "$apk" ]; then
-            mv "$apk" "${apk%.apk}-${SHORT_HASH}.apk"
-          fi
+          [ -f "$apk" ] && mv "$apk" "${apk%.apk}-${SHORT_HASH}.apk"
         done
 
     - name: Upload Universal APK
@@ -238,15 +145,14 @@ jobs:
         path: app/build/outputs/apk/release/*-armeabi-v7a-*.apk
         archive: false
 
-    - name: Grant execute permission to build script
+    # ── Linux ──────────────────────────────────────────────────
+    - name: Build (Linux)
       if: matrix.platform == 'linux'
-      run: chmod +x build-linux.sh
+      run: |
+        chmod +x build-linux.sh
+        sudo DEBIAN_FRONTEND=noninteractive ./build-linux.sh -y
 
-    - name: Build for Linux
-      if: matrix.platform == 'linux'
-      run: sudo DEBIAN_FRONTEND=noninteractive ./build-linux.sh -y
-
-    - name: Upload Linux Build Artifact
+    - name: Upload artifact (Linux)
       if: matrix.platform == 'linux'
       uses: actions/upload-artifact@v7
       with:
@@ -257,7 +163,74 @@ jobs:
           build/CasioEmuMsvc/locales/
           build/CasioEmuMsvc/roms.db
         if-no-files-found: error
-    
+
+    # ── macOS ──────────────────────────────────────────────────
+    - name: Install dependencies (macOS)
+      if: matrix.platform == 'macos'
+      run: brew install cmake ninja ccache
+
+    - name: Cache ccache (macOS)
+      if: matrix.platform == 'macos'
+      uses: actions/cache@v4
+      with:
+        path: ~/.ccache
+        key: macos-ccache-${{ hashFiles('**/CMakeLists.txt') }}
+        restore-keys: macos-ccache-
+
+    - name: Build icons (macOS)
+      if: matrix.platform == 'macos'
+      run: |
+        set -e
+        IMG=resources/new-logo.png
+        ICONSET=AppIcon.iconset
+        rm -rf $ICONSET && mkdir $ICONSET
+        for size in 16 32 128 256 512; do
+          sips -z $size $size "$IMG" --out $ICONSET/icon_${size}x${size}.png
+          double=$((size * 2))
+          sips -z $double $double "$IMG" --out $ICONSET/icon_${size}x${size}@2x.png
+        done
+        iconutil -c icns $ICONSET -o AppIcon.icns
+        mkdir -p MacResources && cp AppIcon.icns MacResources/AppIcon.icns
+
+    - name: Build (macOS)
+      if: matrix.platform == 'macos'
+      env:
+        MACOSX_DEPLOYMENT_TARGET: "11.0"
+        CCACHE_COMPRESS: "1"
+        CCACHE_MAXSIZE: "400M"
+      run: |
+        cmake -S . -B build -G Ninja \
+          -DBUILD_EXECUTABLE=ON \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+          -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        cmake --build build --parallel 6
+
+    - name: Create DMG (macOS)
+      if: matrix.platform == 'macos'
+      run: |
+        set -e
+        APP=$(find build -name "*.app" -maxdepth 4 | head -n 1)
+        echo "Found app: $APP"
+        mkdir -p build/dmg
+        cp -r "$APP" build/dmg/
+        ln -s /Applications build/dmg/Applications
+        hdiutil create build/CasioEmuMsvc.dmg \
+          -volname "CasioEmuMsvc" \
+          -srcfolder build/dmg \
+          -ov -format UDZO
+
+    - name: Upload artifact (macOS)
+      if: matrix.platform == 'macos'
+      uses: actions/upload-artifact@v7
+      with:
+        path: build/CasioEmuMsvc.dmg
+        retention-days: 1
+        archive: false
+
+    # ── Shared ─────────────────────────────────────────────────
     - name: Dump CMake error
       if: failure()
       shell: bash
@@ -265,42 +238,17 @@ jobs:
         find . -name "CMakeError.log" -exec cat {} \;
         find . -name "CMakeOutput.log" -exec cat {} \;
 
-    - name: Configure CMake
-      if: matrix.platform == 'macos'
-      working-directory: ${{env.GITHUB_WORKSPACE}}
-      run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_CONFIGURATION }} -DBUILD_EXECUTABLE=ON -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
-
-    - name: Build with CMake
-      if: matrix.platform == 'macos'
-      working-directory: ${{env.GITHUB_WORKSPACE}}
-      run: cmake --build build --config ${{ env.BUILD_CONFIGURATION }} --parallel
-
-    - name: Code Sign App Bundle
-      if: matrix.platform == 'macos'
-      working-directory: ${{env.GITHUB_WORKSPACE}}
-      run: codesign --force --deep --sign - build/CasioEmuMsvc/CasioEmuMsvc.app # it may seem unnecessary but it is for precautionary purposes
-
-    - name: Package App Bundle
-      if: matrix.platform == 'macos'
-      working-directory: build/CasioEmuMsvc
-      run: ditto -c -k --sequesterRsrc --keepParent CasioEmuMsvc.app CasioEmuMsvc-macos.zip
-
-    - name: Upload macOS Build Artifact
-      if: matrix.platform == 'macos'
-      uses: actions/upload-artifact@v7
-      with:
-        path: build/CasioEmuMsvc/CasioEmuMsvc-macos.zip
-        if-no-files-found: error
-        archive: false
-
+  # ───────────────────────────────────────────────────────────
+  # iOS (tách riêng vì cần skip sentry submodule)
+  # ───────────────────────────────────────────────────────────
   build-ios:
     runs-on: macos-latest
     name: Build iOS
+    timeout-minutes: 120
     if: >-
       github.event_name != 'workflow_dispatch' ||
       github.event.inputs.target == 'all' ||
       github.event.inputs.target == 'ios'
-    timeout-minutes: 120
 
     steps:
     - name: Checkout (no submodules)
@@ -308,8 +256,6 @@ jobs:
       with:
         submodules: false
 
-    # Checkout submodules manually — skip sentry-native (not needed on iOS,
-    # it pulls hundreds of sub-submodules and causes checkout to time out).
     - name: Checkout submodules (skip sentry-native)
       run: |
         git submodule init
@@ -318,36 +264,26 @@ jobs:
         git submodule update --depth=1 discord-rpc
         git submodule update --depth=1 --recursive CasioEmuMsvc/third_party/asmjit
 
-    - name: Patch SDL_image CMakeLists for iOS ImageIO frameworks
+    - name: Patch SDL_image for iOS ImageIO
       run: cp patches/SDL_image_CMakeLists.txt SDL_image/CMakeLists.txt
 
-    - name: Setup certificate for iOS build
+    - name: Setup signing certificate
       run: |
         security create-keychain -p "" build.keychain
         security unlock-keychain -p "" build.keychain
         security set-keychain-settings -lut 21600 build.keychain
         security list-keychains -d user -s build.keychain
         security default-keychain -s build.keychain
-
         security import iOSResources/export_anar.p12 \
-          -k build.keychain \
-          -P "1234" \
-          -A \
-          -T /usr/bin/codesign
-
-        security set-key-partition-list \
-          -S apple-tool:,apple: \
-          -s \
-          -k "" \
-          build.keychain
-
+          -k build.keychain -P "1234" -A -T /usr/bin/codesign
+        security set-key-partition-list -S apple-tool:,apple: -s -k "" build.keychain
         mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-        cp iOSResources/export_anar.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/
+        cp iOSResources/export_anar.mobileprovision \
+          ~/Library/MobileDevice/Provisioning\ Profiles/
 
-    - name: Build for iOS
+    - name: Build (iOS)
       run: |
         set -e
-        rm -rf build
         cmake -S . -B build -G Xcode \
           -DCMAKE_SYSTEM_NAME=iOS \
           -DCMAKE_OSX_SYSROOT=iphoneos \
@@ -359,12 +295,9 @@ jobs:
           -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY="" \
           -DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM="4Z7V3V3G9R" \
           -DCMAKE_CXX_STANDARD=20 \
-          -DSDL_TESTS=OFF \
-          -DSDL_DISABLE_INSTALL=ON \
-          -DSDL2IMAGE_TESTS=OFF \
-          -DSDL2IMAGE_INSTALL=OFF \
-          -DSENTRY_BACKEND=none \
-          -DSENTRY_TRANSPORT=none
+          -DSDL_TESTS=OFF -DSDL_DISABLE_INSTALL=ON \
+          -DSDL2IMAGE_TESTS=OFF -DSDL2IMAGE_INSTALL=OFF \
+          -DSENTRY_BACKEND=none -DSENTRY_TRANSPORT=none
         cmake --build build --config Release --parallel 6
 
     - name: Create .ipa
@@ -373,19 +306,12 @@ jobs:
         set -e
         APP=$(find build -type d -name "*.app" | head -n 1)
         echo "Found app: $APP"
-
         IDENTITY=$(security find-identity -v -p codesigning build.keychain \
-          | grep -E '"[^"]+"' -o | head -n 1 | tr -d '"')
-        if [ -z "$IDENTITY" ]; then
-          echo "No identity found, falling back to ad-hoc signing"
-          IDENTITY="-"
-        fi
-        echo "Signing with identity: $IDENTITY"
-
-        /usr/bin/codesign --force --sign "$IDENTITY" "$APP" || echo "Signing failed, continuing"
-
+          | grep -Eo '"[^"]+"' | head -n 1 | tr -d '"')
+        [ -z "$IDENTITY" ] && IDENTITY="-"
+        echo "Signing with: $IDENTITY"
+        /usr/bin/codesign --force --sign "$IDENTITY" "$APP" || true
         mkdir -p build/Payload
-        rm -rf build/Payload/*
         cp -R "$APP" build/Payload/
         cd build && zip -r CasioEmuMsvc.ipa Payload
 
@@ -395,7 +321,7 @@ jobs:
         find . -name "CMakeError.log" -exec cat {} \;
         find . -name "CMakeOutput.log" -exec cat {} \;
 
-    - name: Upload iOS build
+    - name: Upload artifact (iOS)
       if: always()
       uses: actions/upload-artifact@v7
       with:
@@ -403,6 +329,9 @@ jobs:
         retention-days: 1
         archive: false
 
+  # ───────────────────────────────────────────────────────────
+  # Web (Emscripten)
+  # ───────────────────────────────────────────────────────────
   web-build:
     runs-on: ubuntu-latest
     name: Build Web
@@ -420,7 +349,7 @@ jobs:
     - name: Install build tools
       run: |
         sudo apt-get update
-        sudo apt-get install -y cmake ninja-build python3 python3-pip
+        sudo apt-get install -y cmake ninja-build python3
 
     - name: Install Emscripten
       run: |
@@ -433,16 +362,14 @@ jobs:
         source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
         emcmake cmake -S CasioEmuMsvc -B CasioEmuMsvc/build-web -G Ninja \
           -DCMAKE_BUILD_TYPE=${{ env.BUILD_CONFIGURATION }} \
-          -DCASIOEMU_WEB=ON \
-          -DBUILD_EXECUTABLE=ON
-        cmake --build CasioEmuMsvc/build-web --config ${{ env.BUILD_CONFIGURATION }} --parallel
+          -DCASIOEMU_WEB=ON -DBUILD_EXECUTABLE=ON
+        cmake --build CasioEmuMsvc/build-web --parallel
 
-    - name: Upload CASIOEMU_WEB Artifact
+    - name: Upload artifact (CASIOEMU_WEB)
       uses: actions/upload-artifact@v7
       with:
         name: Release-Web-CASIOEMU_WEB
-        path: |
-          CasioEmuMsvc/build-web/CasioEmuWeb.*
+        path: CasioEmuMsvc/build-web/CasioEmuWeb.*
         if-no-files-found: error
 
     - name: Build CASIOEMU_CORE_WEB
@@ -450,18 +377,19 @@ jobs:
         source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
         emcmake cmake -S CasioEmuMsvc -B CasioEmuMsvc/build-core-web -G Ninja \
           -DCMAKE_BUILD_TYPE=${{ env.BUILD_CONFIGURATION }} \
-          -DCASIOEMU_CORE_WEB=ON \
-          -DBUILD_EXECUTABLE=ON
-        cmake --build CasioEmuMsvc/build-core-web --config ${{ env.BUILD_CONFIGURATION }} --parallel
+          -DCASIOEMU_CORE_WEB=ON -DBUILD_EXECUTABLE=ON
+        cmake --build CasioEmuMsvc/build-core-web --parallel
 
-    - name: Upload CASIOEMU_CORE_WEB Artifact
+    - name: Upload artifact (CASIOEMU_CORE_WEB)
       uses: actions/upload-artifact@v7
       with:
         name: Release-Web-CASIOEMU_CORE_WEB
-        path: |
-          CasioEmuMsvc/build-core-web/CasioEmuCore.*
+        path: CasioEmuMsvc/build-core-web/CasioEmuCore.*
         if-no-files-found: error
 
+  # ───────────────────────────────────────────────────────────
+  # Release (chỉ chạy khi push lên stable)
+  # ───────────────────────────────────────────────────────────
   release:
     name: Create Release
     needs: [build, build-ios, web-build]
@@ -475,105 +403,61 @@ jobs:
         fetch-depth: 0
         fetch-tags: true
 
-    - name: Download All Artifacts
+    - name: Download all artifacts
       uses: actions/download-artifact@v8
       with:
         path: ./artifacts
         skip-decompress: true
         merge-multiple: true
 
-    - name: Generate Release Details
-      id: release_details
+    - name: Generate release metadata
       run: |
         SHORT_HASH=$(git rev-parse --short HEAD)
         echo "COMMIT_HASH=$SHORT_HASH" >> $GITHUB_ENV
         echo "RELEASE_TAG=stable-$(date +'%Y%m%d%H%M%S')-$SHORT_HASH" >> $GITHUB_ENV
         echo "RELEASE_DATE=$(date +'%Y-%m-%d %H:%M:%S')" >> $GITHUB_ENV
-        PREV_TAG=$(git describe --tags --match "stable-*" --abbrev=0 2>/dev/null | tr -d '\n' | tr -d '\r')
+        PREV_TAG=$(git describe --tags --match "stable-*" --abbrev=0 2>/dev/null || true)
         if [ -z "$PREV_TAG" ]; then
-          CHANGELOG_CONTENT=$(git log -5 --pretty=format:"- %s (%h)" --abbrev-commit)
+          LOG=$(git log -5 --pretty=format:"- %s (%h)")
         else
-          CHANGELOG_CONTENT=$(git log ${PREV_TAG}..HEAD --pretty=format:"- %s (%h)" --abbrev-commit)
-          if [ -z "$CHANGELOG_CONTENT" ]; then
-            CHANGELOG_CONTENT="- No changes"
-          fi
+          LOG=$(git log ${PREV_TAG}..HEAD --pretty=format:"- %s (%h)")
+          [ -z "$LOG" ] && LOG="- No changes"
         fi
         echo "CHANGELOG<<EOF" >> $GITHUB_ENV
-        echo "$CHANGELOG_CONTENT" >> $GITHUB_ENV
-        echo "EOF" >> $GITHUB_ENV
+        echo "$LOG"           >> $GITHUB_ENV
+        echo "EOF"            >> $GITHUB_ENV
 
-    - name: Prepare Release Assets
+    - name: Rename release assets
       run: |
         mkdir -p release_assets
-        if ls ./artifacts/*.apk 1> /dev/null 2>&1; then
-          cp ./artifacts/*.apk release_assets/
-        fi
-
-        if [ -f "./artifacts/Release-x86.zip" ]; then
-          mv "./artifacts/Release-x86.zip" "./release_assets/windows-x86-${{ env.COMMIT_HASH }}.zip"
-        fi
-
-        if [ -f "./artifacts/Release-x64.zip" ]; then
-          mv "./artifacts/Release-x64.zip" "./release_assets/windows-x64-${{ env.COMMIT_HASH }}.zip"
-        fi
-
-        if [ -f "./artifacts/Release-Linux-x64.zip" ]; then
-          mv "./artifacts/Release-Linux-x64.zip" "./release_assets/linux-x64-${{ env.COMMIT_HASH }}.zip"
-        fi
-        
-        if [ -f "./artifacts/CasioEmuMsvc.dmg" ]; then
-          mv "./artifacts/CasioEmuMsvc.dmg" "./release_assets/macOS-universal-${{ env.COMMIT_HASH }}.dmg"
-        fi
-        
-        if [ -f "./artifacts/CasioEmuMsvc.ipa" ]; then
-          mv "./artifacts/CasioEmuMsvc.ipa" "./release_assets/iOS-build-${{ env.COMMIT_HASH }}.ipa"
-        fi
-
-        if [ -f "./artifacts/Release-Web-CASIOEMU_WEB.zip" ]; then
-          mv "./artifacts/Release-Web-CASIOEMU_WEB.zip" "./release_assets/web-casioemu-web-${{ env.COMMIT_HASH }}.zip"
-        fi
-
-        if [ -f "./artifacts/Release-Web-CASIOEMU_CORE_WEB.zip" ]; then
-          mv "./artifacts/Release-Web-CASIOEMU_CORE_WEB.zip" "./release_assets/web-casioemu-core-web-${{ env.COMMIT_HASH }}.zip"
-        fi
-
-        if [ -f "./artifacts/CasioEmuMsvc-macos.zip" ]; then
-          mv "./artifacts/CasioEmuMsvc-macos.zip" "./release_assets/macos-universal-${{ env.COMMIT_HASH }}.zip"
-        fi
-
-        echo "=== ARTIFACTS ==="
-        ls -R ./artifacts
-        
-        echo "=== IPA SEARCH ==="
-        find ./artifacts -name "*.ipa"
-        
-        echo "=== DMG SEARCH ==="
-        find ./artifacts -name "*.dmg"
-        
-        ls -la release_assets/
+        H=${{ env.COMMIT_HASH }}
+        cp ./artifacts/*.apk release_assets/ 2>/dev/null || true
+        [ -f artifacts/Release-x86.zip ]                   && mv artifacts/Release-x86.zip                   release_assets/windows-x86-${H}.zip
+        [ -f artifacts/Release-x64.zip ]                   && mv artifacts/Release-x64.zip                   release_assets/windows-x64-${H}.zip
+        [ -f artifacts/Release-Linux-x64.zip ]             && mv artifacts/Release-Linux-x64.zip             release_assets/linux-x64-${H}.zip
+        [ -f artifacts/CasioEmuMsvc.dmg ]                  && mv artifacts/CasioEmuMsvc.dmg                  release_assets/macOS-universal-${H}.dmg
+        [ -f artifacts/CasioEmuMsvc.ipa ]                  && mv artifacts/CasioEmuMsvc.ipa                  release_assets/iOS-${H}.ipa
+        [ -f artifacts/Release-Web-CASIOEMU_WEB.zip ]      && mv artifacts/Release-Web-CASIOEMU_WEB.zip      release_assets/web-${H}.zip
+        [ -f artifacts/Release-Web-CASIOEMU_CORE_WEB.zip ] && mv artifacts/Release-Web-CASIOEMU_CORE_WEB.zip release_assets/web-core-${H}.zip
+        ls -lh release_assets/
 
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v3
       with:
         tag_name: ${{ env.RELEASE_TAG }}
-        name: 'Auto Build ${{ env.RELEASE_TAG }} (Pre-release)'
-        body: |
-          ## [WARNING] Pre-release Auto Build
-          
-          > **Warning**: This is an automated pre-release build for testing purposes.
-          > It may contain bugs and is not recommended for production use.
-          
-          **Build Date:** ${{ env.RELEASE_DATE }}
-          **Commit:** [${{ env.COMMIT_HASH }}](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
-          
-          ### Recent Changes
-          ${{ env.CHANGELOG }}
-          
-          ### Notes
-          - This is an automated build from the latest commit on the stable branch
-          - Use at your own risk - this is a development build
-        files: release_assets/*
-        draft: false
+        name: "Auto Build ${{ env.RELEASE_TAG }} (Pre-release)"
         prerelease: true
+        draft: false
+        files: release_assets/*
+        body: |
+          ## ⚠️ Pre-release Auto Build
+
+          > Automated build for testing. May contain bugs.
+
+          **Date:** ${{ env.RELEASE_DATE }}
+          **Commit:** [${{ env.COMMIT_HASH }}](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
+
+          ### Changes
+          ${{ env.CHANGELOG }}
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
