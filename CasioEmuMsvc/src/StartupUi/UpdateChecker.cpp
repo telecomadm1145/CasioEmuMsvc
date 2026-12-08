@@ -157,7 +157,6 @@ UpdateInfo Check() {
 #elif defined(__IOS__)
 	{
 		const int status = iosHttpGet(api, 10, &body);
-		SDL_Log("[UpdateChecker] HTTP result: status=%d bytes=%zu", status, body.size());
 		if (status < 200 || status >= 300) throw std::runtime_error("release request failed");
 	}
 #else
