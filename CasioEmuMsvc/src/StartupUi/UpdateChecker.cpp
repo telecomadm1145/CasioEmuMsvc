@@ -21,14 +21,8 @@
 
 namespace casioemu {
 namespace {
-#ifdef __IOS__
-// The iOS build is published from the iOS fork, not from the upstream repository.
-constexpr const char* kApi = "https://api.github.com/repos/pkdev-en/CasioEmuMsvc-ios/releases?per_page=1";
-constexpr const char* kReleaseBase = "https://github.com/pkdev-en/CasioEmuMsvc-ios/releases/tag/";
-#else
 constexpr const char* kApi = "https://api.github.com/repos/telecomadm1145/CasioEmuMsvc/releases?per_page=1";
 constexpr const char* kReleaseBase = "https://github.com/telecomadm1145/CasioEmuMsvc/releases/tag/";
-#endif
 constexpr const char* kCachePath = "update-check.json";
 constexpr auto kCacheLifetime = std::chrono::hours(1);
 constexpr std::size_t kMaxResponseSize = 1024 * 1024;
