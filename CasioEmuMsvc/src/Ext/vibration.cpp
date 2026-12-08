@@ -53,7 +53,7 @@ extern "C"
 	}
 }
 #elif defined(__IOS__)
-#include "iOSNativeBridge.h"
+#include "IOSNativeBridge.h"
 
 void Vibration::vibrate(long milliseconds)
 {
