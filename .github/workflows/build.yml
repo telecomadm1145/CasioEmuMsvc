@@ -48,7 +48,7 @@ jobs:
           - { platform: windows, platform_arch: x86, os: windows-latest, name: Windows-x86 }
           - { platform: android, os: ubuntu-latest,  name: Android }
           - { platform: linux,   os: ubuntu-latest,  name: Linux-x64 }
-          - { platform: macos,   os: macos-latest,   name: macOS-universal }
+          - { platform: macos,   os: macos-15-intel, name: macOS-universal }
     runs-on: ${{ matrix.os }}
     name: Build ${{ matrix.name }}
 
@@ -242,7 +242,9 @@ jobs:
   # iOS (tách riêng vì cần skip sentry submodule)
   # ───────────────────────────────────────────────────────────
   build-ios:
-    runs-on: macos-latest
+    # macos-15 (Intel) ít bị queue hơn macos-latest (M1/macos-26).
+    # Xcode 16.4 có sẵn trên macos-15 — đủ để build iOS arm64.
+    runs-on: macos-15-intel
     name: Build iOS
     timeout-minutes: 120
     if: >-
@@ -280,6 +282,9 @@ jobs:
         mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
         cp iOSResources/export_anar.mobileprovision \
           ~/Library/MobileDevice/Provisioning\ Profiles/
+
+    - name: Select Xcode 16
+      run: sudo xcode-select -s /Applications/Xcode_16.4.app
 
     - name: Build (iOS)
       run: |
