@@ -548,6 +548,38 @@ int main(int argc, char* argv[]) {
 
 		g_local.Load();
 		diagLog(diagFile, "[LocaleDiag] after Load(): current locale = '%s'", g_local.GetCurrentLanguage().c_str());
+
+		// Platform macro diagnostic — tells us which #ifdef branches
+		// are actually active at compile time for this binary.
+#if defined(__IOS__)
+		diagLog(diagFile, "[LocaleDiag] platform = __IOS__ (defined ok)");
+#elif defined(__ANDROID__)
+		diagLog(diagFile, "[LocaleDiag] platform = __ANDROID__");
+#elif defined(__APPLE__)
+		diagLog(diagFile, "[LocaleDiag] platform = __APPLE__ (macOS, not iOS — __IOS__ missing!)");
+#else
+		diagLog(diagFile, "[LocaleDiag] platform = UNKNOWN (no IOS/ANDROID/APPLE macro defined!)");
+#endif
+
+		// UIWindow::open default — if this binary has open=false the
+		// CopyrightWatermark will never render regardless of push_back.
+		// We instantiate a throwaway UIWindow just to read its default.
+		{
+			struct ProbeWindow : public UIWindow {
+				ProbeWindow() : UIWindow("__probe__") {}
+				void RenderCore() override {}
+			};
+			ProbeWindow probe;
+			diagLog(diagFile, "[LocaleDiag] UIWindow default open = %s",
+				probe.open ? "true (correct)" : "false (BUG: CopyrightWatermark will never show!)");
+		}
+
+		// locale.txt controls whether LanguageChooser + CopyrightWatermark
+		// are shown. If locale.txt exists, LanguageChooser is skipped but
+		// CopyrightWatermark is STILL pushed (on Android/iOS). Log it.
+		diagLog(diagFile, "[LocaleDiag] locale.txt exists (final check) = %d",
+			std::filesystem::exists("locale.txt") ? 1 : 0);
+
 		diagFile.close();
 	}
 	ThemeManager::Instance().LoadSettings();
