@@ -418,169 +418,44 @@ int main(int argc, char* argv[]) {
 
 #ifdef __IOS__
 	{
-		// Diagnostic logging for a bug report: locale.txt (the saved
-		// language choice) appears to sometimes not survive a kill-and-
-		// relaunch even without reinstalling the app, and SDL_Log alone
-		// isn't visible without Xcode/Console.app (which the reporter
-		// doesn't have access to — no Mac). Writing the same diagnostics to
-		// a plain text file works around that: UIFileSharingEnabled is
-		// already set in Info.plist, so ~/Documents/CasioEmuMsvc is
-		// directly browsable through the iOS Files app (On My iPad/iPhone >
-		// CasioEmuMsvc) without any cable or Mac. Appends across launches
-		// (separated by a timestamp) so "right after picking a language"
-		// can be compared against "next launch" in one file. This is
-		// intentionally temporary — strip it once the actual failure point
-		// is identified from a real log.
-		auto diagLog = [](std::ofstream& f, const char* fmt, ...) {
-			char buf[512];
-			va_list args;
-			va_start(args, fmt);
-			vsnprintf(buf, sizeof(buf), fmt, args);
-			va_end(args);
-			SDL_Log("%s", buf);
-			if (f.is_open()) f << buf << "\n";
-		};
-
 		// SDL_GetBasePath() is the reliable way to find the app bundle's
-		// Resources directory on iOS/macOS — it does NOT depend on the
-		// process's working directory at launch (which SDL leaves
-		// untouched, see SDL's own docs). Calling this only works after
-		// SDL_Init(), hence why this whole block lives here instead of at
-		// the top of main().
+		// Resources directory on iOS/macOS - it does NOT depend on the
+		// process's working directory at launch. It only works after
+		// SDL_Init(), hence why this block lives here and not at the top of
+		// main().
 		char* basePathRaw = SDL_GetBasePath();
 		std::string basePath = basePathRaw ? basePathRaw : "";
 		if (basePathRaw) SDL_free(basePathRaw);
 
 		const char* home = getenv("HOME");
-		std::string diagLogPath = home ? (std::string(home) + "/Documents/CasioEmuMsvc/locale_diag.log") : "";
-		std::ofstream diagFile;
-		if (!diagLogPath.empty()) {
-			std::error_code mkEc;
-			std::filesystem::create_directories(std::string(home) + "/Documents/CasioEmuMsvc", mkEc);
-			diagFile.open(diagLogPath, std::ios::app);
-		}
-
-		{
-			auto now = std::chrono::system_clock::now();
-			auto t = std::chrono::system_clock::to_time_t(now);
-			char timebuf[64];
-			std::strftime(timebuf, sizeof(timebuf), "%Y-%m-%d %H:%M:%S", std::localtime(&t));
-			diagLog(diagFile, "\n===== [LocaleDiag] launch at %s =====", timebuf);
-		}
-
-		diagLog(diagFile, "[LocaleDiag] SDL_GetBasePath() = '%s'", basePath.c_str());
-		diagLog(diagFile, "[LocaleDiag] getenv(HOME) = '%s'", home ? home : "(null)");
-
 		if (home && !basePath.empty()) {
 			std::string path = std::string(home) + "/Documents/CasioEmuMsvc";
-			diagLog(diagFile, "[LocaleDiag] target path = '%s'", path.c_str());
 			std::error_code ec;
 			std::filesystem::create_directories(path, ec);
-			if (ec) diagLog(diagFile, "[LocaleDiag] create_directories FAILED: %s", ec.message().c_str());
 
-			// NOTE: overwrite_existing, not skip_existing. These are
-			// read-only assets shipped with THIS build of the app, not user
-			// data -- they must always match the binary. skip_existing was
-			// a one-way trap: if an earlier install had ever left this
-			// directory partially populated (an interrupted copy, or an
-			// older build whose bundle was missing some locale files), the
-			// destination directory would already "exist" from that point
-			// on, and no future update would ever be allowed to add the
-			// missing files -- e.g. locales/*.lc staying incomplete forever
-			// once bad, silently breaking every "..."_lc lookup into
-			// printing the raw key instead of translated text.
-			//
-			// Each copy now checks/logs its own error_code (previously all
-			// five shared one unchecked `ec`, so a failure on any single
-			// call besides the last was invisible).
-			auto copyAndLog = [&](const std::string& what, const std::string& src, const std::string& dst) {
-				std::error_code copyEc;
-				bool srcExists = std::filesystem::exists(src);
-				std::filesystem::copy(src, dst, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, copyEc);
-				diagLog(diagFile, "[LocaleDiag] copy %s: src_exists=%d src='%s' dst='%s' -> %s",
-					what.c_str(), srcExists ? 1 : 0, src.c_str(), dst.c_str(),
-					copyEc ? copyEc.message().c_str() : "ok");
-			};
-			copyAndLog("models", basePath + "models", path + "/models");
-			copyAndLog("locales", basePath + "locales", path + "/locales");
-			copyAndLog("fonts", basePath + "fonts", path + "/fonts");
-			copyAndLog("fonts_cjk", basePath + "fonts_cjk", path + "/fonts_cjk");
-			{
-				std::error_code copyEc;
-				bool srcExists = std::filesystem::exists(basePath + "License.md");
-				std::filesystem::copy(basePath + "License.md", path + "/License.md", std::filesystem::copy_options::overwrite_existing, copyEc);
-				diagLog(diagFile, "[LocaleDiag] copy License.md: src_exists=%d -> %s", srcExists ? 1 : 0, copyEc ? copyEc.message().c_str() : "ok");
-			}
+			// overwrite_existing, not skip_existing: these are read-only assets
+			// shipped with THIS build of the app, not user data, so they must
+			// always match the binary. skip_existing would leave a partially
+			// populated directory from an older install incomplete forever
+			// (e.g. missing locales/*.lc, making every "..."_lc lookup print
+			// the raw key instead of translated text).
+			const auto copyOpts = std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing;
+			std::error_code copyEc;
+			std::filesystem::copy(basePath + "models", path + "/models", copyOpts, copyEc);
+			std::filesystem::copy(basePath + "locales", path + "/locales", copyOpts, copyEc);
+			std::filesystem::copy(basePath + "fonts", path + "/fonts", copyOpts, copyEc);
+			std::filesystem::copy(basePath + "fonts_cjk", path + "/fonts_cjk", copyOpts, copyEc);
+			std::filesystem::copy(basePath + "License.md", path + "/License.md", std::filesystem::copy_options::overwrite_existing, copyEc);
 			chdir(path.c_str());
-			diagLog(diagFile, "[LocaleDiag] chdir'd to '%s'", path.c_str());
 		}
 		else if (!basePath.empty()) {
-			// No writable HOME dir available — fall back to running
-			// straight out of the (read-only) bundle directory so the app
-			// can still find its resources, even though it won't be able
-			// to persist settings/recordings/etc.
+			// No writable HOME dir available - fall back to running straight
+			// out of the (read-only) bundle directory so the app can still
+			// find its resources, even though it can't persist settings.
 			chdir(basePath.c_str());
-			diagLog(diagFile, "[LocaleDiag] no writable HOME; chdir'd to bundle basePath '%s' instead", basePath.c_str());
-		}
-		else {
-			diagLog(diagFile, "[LocaleDiag] WARNING: basePath is empty and no fallback chdir happened at all.");
-		}
-
-		{
-			bool localeTxtExists = std::filesystem::exists("locale.txt");
-			diagLog(diagFile, "[LocaleDiag] locale.txt exists (post-chdir, pre-Load) = %d", localeTxtExists ? 1 : 0);
-			if (localeTxtExists) {
-				std::ifstream f("locale.txt");
-				std::string content;
-				std::getline(f, content);
-				diagLog(diagFile, "[LocaleDiag] locale.txt content = '%s'", content.c_str());
-			}
-			bool localesDirExists = std::filesystem::exists("./locales");
-			int localeFileCount = 0;
-			if (localesDirExists) {
-				std::error_code diagEc;
-				for (auto& entry : std::filesystem::directory_iterator("./locales", diagEc)) {
-					if (entry.path().extension() == ".lc") localeFileCount++;
-				}
-			}
-			diagLog(diagFile, "[LocaleDiag] ./locales exists=%d, .lc file count=%d", localesDirExists ? 1 : 0, localeFileCount);
 		}
 
 		g_local.Load();
-		diagLog(diagFile, "[LocaleDiag] after Load(): current locale = '%s'", g_local.GetCurrentLanguage().c_str());
-
-		// Platform macro diagnostic — tells us which #ifdef branches
-		// are actually active at compile time for this binary.
-#if defined(__IOS__)
-		diagLog(diagFile, "[LocaleDiag] platform = __IOS__ (defined ok)");
-#elif defined(__ANDROID__)
-		diagLog(diagFile, "[LocaleDiag] platform = __ANDROID__");
-#elif defined(__APPLE__)
-		diagLog(diagFile, "[LocaleDiag] platform = __APPLE__ (macOS, not iOS — __IOS__ missing!)");
-#else
-		diagLog(diagFile, "[LocaleDiag] platform = UNKNOWN (no IOS/ANDROID/APPLE macro defined!)");
-#endif
-
-		// UIWindow::open default — if this binary has open=false the
-		// CopyrightWatermark will never render regardless of push_back.
-		// We instantiate a throwaway UIWindow just to read its default.
-		{
-			struct ProbeWindow : public UIWindow {
-				ProbeWindow() : UIWindow("__probe__") {}
-				void RenderCore() override {}
-			};
-			ProbeWindow probe;
-			diagLog(diagFile, "[LocaleDiag] UIWindow default open = %s",
-				probe.open ? "true (correct)" : "false (BUG: CopyrightWatermark will never show!)");
-		}
-
-		// locale.txt controls whether LanguageChooser + CopyrightWatermark
-		// are shown. If locale.txt exists, LanguageChooser is skipped but
-		// CopyrightWatermark is STILL pushed (on Android/iOS). Log it.
-		diagLog(diagFile, "[LocaleDiag] locale.txt exists (final check) = %d",
-			std::filesystem::exists("locale.txt") ? 1 : 0);
-
-		diagFile.close();
 	}
 	ThemeManager::Instance().LoadSettings();
 #endif
