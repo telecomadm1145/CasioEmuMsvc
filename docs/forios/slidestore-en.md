@@ -106,13 +106,13 @@ Free Apple ID only signs apps valid for **7 days**. To renew:
 
 ## 💬 Support & Community for iOS
 
-- 💬 **Discord**: [discord.gg/hCEBVQMcmX](https://discord.gg/hCEBVQMcmX)
-- 📧 **Email**: [pkdevvn@gmail.com](mailto:pkdevvn@gmail.com)
-- 🐛 **Issues**: [GitHub Issues](https://github.com/pkdev-en/CasioEmuMsvc-ios/issues)
+- 💬 **Discord**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
+- 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)
 
 ---
 
 > ⚠️ **Legal Note**: This application is licensed under **GPL-3.0**. Users are solely responsible for the legality of the ROM files they use in their region.
 
 ---
-> last updated: 10:30 am gmt +7 | 12/6/2026
+> last updated: 8:09 pm GMT +7 | 12/8/2026

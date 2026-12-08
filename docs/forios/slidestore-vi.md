@@ -72,11 +72,10 @@ Apple ID miễn phí chỉ ký app có hiệu lực **7 ngày**. Để gia hạn
 | TrollStore báo không hỗ trợ iOS | iOS của bạn > 17.0 — hãy dùng SideStore thay thế |
 ---
 ## 💬 Hỗ trợ & Cộng đồng cho iOS
-- 💬 **Discord**: [discord.gg/hCEBVQMcmX](https://discord.gg/hCEBVQMcmX)
-- 💬 **Discord (Server phụ)**: [discord.gg/tEMNCgBGeB](https://discord.gg/tEMNCgBGeB)
-- 📧 **Email**: [khaiphu2015@gmail.com](mailto:khaiphu2015@gmail.com)
-- 🐛 **Issues**: [GitHub Issues](https://github.com/pkdev-en/CasioEmuMsvc-ios/issues)
+- 💬 **Discord**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
+- 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)
 ---
 > ⚠️ **Lưu ý pháp lý**: Ứng dụng này được cấp phép theo **GPL-3.0**. Người dùng tự chịu trách nhiệm về tính hợp pháp của các file ROM sử dụng tại khu vực của mình.
 ---
-> last updated: 11:22 pm gmt +7 | 8/12/2026
+> last updated: 8:10 pm GMT +7 | 12/8/2026

@@ -111,9 +111,9 @@ TrollStore 的安装方式因 iOS 版本和设备型号而异。
 
 ## 💬 支持与社区
 
-- 💬 **Discord**：[discord.gg/hCEBVQMcmX](https://discord.gg/hCEBVQMcmX)
-- 📧 **邮箱**：[pkdevvn@gmail.com](mailto:pkdevvn@gmail.com)
-- 🐛 **问题反馈**：[GitHub Issues](https://github.com/pkdev-en/CasioEmuMsvc-ios/issues)
+- 💬 **Discord**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
+- 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)
 
 ---
 
@@ -121,8 +121,4 @@ TrollStore 的安装方式因 iOS 版本和设备型号而异。
 
 ---
 
-> If there are any errors, please let me know.
-
----
-
-> last updated: 10:31 am gmt +7 | 12/6/2026
+> last updated: 8:10 pm GMT +7 | 12/8/2026
