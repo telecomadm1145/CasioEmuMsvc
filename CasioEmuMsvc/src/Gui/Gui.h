@@ -70,7 +70,7 @@ inline std::string GetMonospaceFontPath() {
 	candidates = {
 		"/system/fonts/DroidSansMono.ttf",
 		"/system/fonts/NotoSansMono-Regular.ttf"};
-#elif defined(IOS)
+#elif defined(__IOS__)
 	// iOS apps cannot read /System/Library/Fonts. Use the font bundled in ./fonts
 	// (copied to the Documents dir at startup, see casioemu.cpp). Roboto covers
 	// Latin, Vietnamese, Cyrillic and Greek, which RebuildFont() merges from this file.
@@ -145,7 +145,7 @@ inline std::string GetCJKFontPath(int* font_no = nullptr) {
 	candidates.insert(candidates.end(), {
 		"/system/fonts/NotoSansCJK-Regular.ttc",
 		"/system/fonts/DroidSansFallback.ttf"});
-#elif defined(IOS)
+#elif defined(__IOS__)
 	// iOS sandboxes the app away from any system CJK font files, so we ship
 	// our own subset Noto Sans fonts under ./fonts_cjk/ (copied into the
 	// writable Documents dir at startup, see casioemu.cpp). This is kept
@@ -216,7 +216,7 @@ inline std::string GetThaiFontPath() {
 	candidates = {
 		"/system/fonts/NotoSansThai-Regular.ttf",
 		"/system/fonts/DroidSansThai.ttf"};
-#elif defined(IOS)
+#elif defined(__IOS__)
 	candidates = {"./fonts_cjk/NotoSansThai-Regular.ttf"};
 #else // Linux
 	candidates = {

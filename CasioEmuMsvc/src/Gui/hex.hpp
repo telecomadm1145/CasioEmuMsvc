@@ -124,7 +124,7 @@ struct MemoryEditor {
 		// Settings
 		Open = true;
 		ReadOnly = false;
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
 		Cols = 8;
 #else
 		Cols = 16;

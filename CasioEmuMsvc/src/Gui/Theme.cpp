@@ -47,7 +47,7 @@ public:
 			tm.SetLightMode();
 		}
 
-#if !defined(__ANDROID__) && !defined(IOS)
+#if !defined(__ANDROID__) && !defined(__IOS__)
 		ImGui::SameLine();
 		if (ImGui::Checkbox("Ui.LowPerformanceMode"_lc, &settings.lowPerformanceMode)) {
 			tm.SaveSettings();
@@ -58,7 +58,7 @@ public:
 			ImGui::EndTooltip();
 		}
 #endif
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
 		ImGui::Checkbox("Ui.DisableVibration"_lc, &setting_DisableVibration);
 #endif
 

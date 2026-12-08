@@ -28,7 +28,7 @@ void SetDebugbreak(void);
 class UIWindow {
 public:
     UIWindow(const char* name) : name(name) {
-#if defined(__ANDROID__) || defined(IOS)
+#if defined(__ANDROID__) || defined(__IOS__)
         inital_size = ImVec2(
             800 * ThemeManager::Instance().fontScale,
             800 * ThemeManager::Instance().fontScale);
@@ -45,7 +45,7 @@ public:
     virtual void Render() {
         if (!open && !bring_to_front_requested)
             return;
-        #if defined(__ANDROID__) || defined(IOS)
+        #if defined(__ANDROID__) || defined(__IOS__)
         ImGui::PushStyleVar(
             ImGuiStyleVar_WindowPadding,
             ImVec2(ThemeManager::Instance().padding,
@@ -67,7 +67,7 @@ public:
 		}
 		ImGui::End();
 
-        #if defined(__ANDROID__) || defined(IOS)
+        #if defined(__ANDROID__) || defined(__IOS__)
         ImGui::PopStyleVar();
         #endif
 	}
