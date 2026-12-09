@@ -48,7 +48,7 @@ jobs:
           - { platform: windows, platform_arch: x86, os: windows-latest, name: Windows-x86 }
           - { platform: android, os: ubuntu-latest,  name: Android }
           - { platform: linux,   os: ubuntu-latest,  name: Linux-x64 }
-          - { platform: macos,   os: macos-15-intel, name: macOS-universal }
+          - { platform: macos,   os: macos-latest,   name: macOS-universal }
     runs-on: ${{ matrix.os }}
     name: Build ${{ matrix.name }}
 
@@ -242,9 +242,7 @@ jobs:
   # iOS (tách riêng vì cần skip sentry submodule)
   # ───────────────────────────────────────────────────────────
   build-ios:
-    # macos-15 (Intel) ít bị queue hơn macos-latest (M1/macos-26).
-    # Xcode 16.4 có sẵn trên macos-15 — đủ để build iOS arm64.
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     name: Build iOS
     timeout-minutes: 120
     if: >-
@@ -269,22 +267,22 @@ jobs:
     - name: Patch SDL_image for iOS ImageIO
       run: cp patches/SDL_image_CMakeLists.txt SDL_image/CMakeLists.txt
 
+    # Only runs when the signing material exists (it is NOT part of upstream).
+    # Without it the .ipa step below falls back to ad-hoc signing.
     - name: Setup signing certificate
+      if: hashFiles('iOSresources/export_anar.p12') != ''
       run: |
         security create-keychain -p "" build.keychain
         security unlock-keychain -p "" build.keychain
         security set-keychain-settings -lut 21600 build.keychain
         security list-keychains -d user -s build.keychain
         security default-keychain -s build.keychain
-        security import iOSResources/export_anar.p12 \
+        security import iOSresources/export_anar.p12 \
           -k build.keychain -P "1234" -A -T /usr/bin/codesign
         security set-key-partition-list -S apple-tool:,apple: -s -k "" build.keychain
         mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-        cp iOSResources/export_anar.mobileprovision \
+        cp iOSresources/export_anar.mobileprovision \
           ~/Library/MobileDevice/Provisioning\ Profiles/
-
-    - name: Select Xcode 16
-      run: sudo xcode-select -s /Applications/Xcode_16.4.app
 
     - name: Build (iOS)
       run: |
@@ -311,8 +309,8 @@ jobs:
         set -e
         APP=$(find build -type d -name "*.app" | head -n 1)
         echo "Found app: $APP"
-        IDENTITY=$(security find-identity -v -p codesigning build.keychain \
-          | grep -Eo '"[^"]+"' | head -n 1 | tr -d '"')
+        IDENTITY=$(security find-identity -v -p codesigning build.keychain 2>/dev/null \
+          | grep -Eo '"[^"]+"' | head -n 1 | tr -d '"' || true)
         [ -z "$IDENTITY" ] && IDENTITY="-"
         echo "Signing with: $IDENTITY"
         /usr/bin/codesign --force --sign "$IDENTITY" "$APP" || true
