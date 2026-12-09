@@ -48,7 +48,7 @@ jobs:
           - { platform: windows, platform_arch: x86, os: windows-latest, name: Windows-x86 }
           - { platform: android, os: ubuntu-latest,  name: Android }
           - { platform: linux,   os: ubuntu-latest,  name: Linux-x64 }
-          - { platform: macos,   os: macos-latest,   name: macOS-universal }
+          - { platform: macos,   os: macos-15-intel,   name: macOS-universal }
     runs-on: ${{ matrix.os }}
     name: Build ${{ matrix.name }}
 
