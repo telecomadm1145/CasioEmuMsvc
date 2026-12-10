@@ -170,6 +170,8 @@ Ui.InjectionFilePath=Путь к injection файлу
 Ui.DisableVibration=Выключить вибрацию
 Ui.LowPerformanceMode=Режим энергосбережения
 Ui.LowPerformanceTooltip=Ограничивает FPS до 25 кадров для снижения нагрузки на CPU и экономии батареи
+Ui.EnableJit=Быстрый ЦП (JIT)
+Ui.EnableJitTooltip=Компилирует код калькулятора в машинный код: меньше нагрузка на ЦП и нагрев при вычислениях. При отладке отключается автоматически.
 
 Rop.Input=Ввод payload
 Rop.InputSize=Размер payload

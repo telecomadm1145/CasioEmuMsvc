@@ -36,10 +36,27 @@ namespace casioemu {
 	public:
 		using Peripheral::Peripheral;
 
-		void Initialise();
+		// Installs the SFRs at startup; BLKCON later only gates power.
+		void Initialise() override { PowerOn(); }
+		void Uninitialise() override { PowerOff(); }
+		void PowerOn() override;
+		void PowerOff() override;
 		void Reset();
 		void Tick();
-		void Uninitialise();
+		uint64_t NextEventIn() const override {
+			if (clock_type == CLOCK_EMUCLK) return 1;
+			if (!data_control) return NoEvent;
+			return ext_to_int_counter >= TimerFreqDiv ? 1 : TimerFreqDiv - ext_to_int_counter;
+		}
+		void Advance(uint64_t ticks) override {
+			if (clock_type != CLOCK_EMUCLK && !data_control) return;
+			if (ticks < NextEventIn()) ext_to_int_counter += ticks;
+			else Peripheral::Advance(ticks);
+		}
+		void SaveTimingState(std::ostream& os) override {
+			Binary::Write(os, ext_to_int_counter);
+			Binary::Write(os, TimerFreqDiv);
+		}
 		void SaveState(std::ostream& os) override {
 			os.write(reinterpret_cast<const char*>(&data_counter), sizeof(data_counter));
 			os.write(reinterpret_cast<const char*>(&data_interval), sizeof(data_interval));
@@ -55,7 +72,7 @@ namespace casioemu {
 			is.read(reinterpret_cast<char*>(&ext_to_int_counter), sizeof(ext_to_int_counter));
 		}
 	};
-	void Timer::Initialise() {
+	void Timer::PowerOn() {
 		if (enabled)
 			return;
 
@@ -118,7 +135,7 @@ namespace casioemu {
 
 	void Timer::Reset() {
 		if (!enabled) {
-			Initialise();
+			PowerOn();
 			return;
 		}
 
@@ -153,7 +170,7 @@ namespace casioemu {
 		}
 	}
 
-	void Timer::Uninitialise() {
+	void Timer::PowerOff() {
 		if (!enabled)
 			return;
 
@@ -161,10 +178,10 @@ namespace casioemu {
 
 		clock_type = CLOCK_STOPPED;
 
-		region_interval.Kill();
-		region_counter.Kill();
-		region_F024.Kill();
-		region_control.Kill();
+		region_interval.SetEnabled(false);
+		region_counter.SetEnabled(false);
+		region_F024.SetEnabled(false);
+		region_control.SetEnabled(false);
 	}
 	// ML620 timers: eight 8-bit channels, joined in pairs for 16-bit mode.
 	class Timer16Bit : public Peripheral {

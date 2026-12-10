@@ -1,6 +1,7 @@
 ﻿#include "PowerSupply.hpp"
 
 #include "Chipset/Chipset.hpp"
+#include "Binary.h"
 #include "Chipset/MMU.hpp"
 #include "Emulator.hpp"
 #include "Logger.hpp"
@@ -42,6 +43,21 @@ namespace casioemu {
 
 		void Initialise();
 		void Tick();
+		uint64_t NextEventIn() const override { return isTestRoutineRunning || BLDControl ? 1 : NoEvent; }
+		void Advance(uint64_t ticks) override {
+			while (ticks-- && (isTestRoutineRunning || BLDControl)) Tick();
+		}
+		void SaveTimingState(std::ostream& os) override {
+			Binary::Write(os, BLDControl);
+			Binary::Write(os, isTestRoutineRunning);
+			if (isTestRoutineRunning || BLDControl) Binary::Write(os, TestTimer);
+			if (isTestRoutineRunning) {
+				Binary::Write(os, HasResult);
+				Binary::Write(os, CurrentTestMode);
+				Binary::Write(os, CurrentRepMode);
+				Binary::Write(os, CurrentThresh);
+			}
+		}
 		void Reset();
 	};
 	void PowerSupply::Initialise() {

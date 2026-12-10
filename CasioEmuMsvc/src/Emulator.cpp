@@ -1,6 +1,6 @@
 #include "Emulator.hpp"
-#include "Chipset/T4xCore.hpp"
 #include "Chipset/Chipset.hpp"
+#include "Chipset/CPU.hpp"
 #include "Logger.hpp"
 #include "ModelConfig.h"
 #include "ModelInfo.h"
@@ -293,70 +293,15 @@ namespace casioemu {
 		cycles.Reset();
 		// EPS reset clears CPU/SFR state but preserves its RAM image. Do this before
 		// the worker starts so firmware sees a clean reset with the restored RAM.
-		if (IsEpsFamily(hardware_id) || hardware_id == HW_TI_MULTI_VIEW)
+		if (chipset.Core().ResetBeforeStartup())
 			chipset.Reset();
-		if ((IsEpsFamily(hardware_id) || hardware_id == HW_TI_MULTI_VIEW) && argv_map.find("paused") != argv_map.end())
+		if (chipset.Core().ResetBeforeStartup() && argv_map.find("paused") != argv_map.end())
 			SetPaused(true);
-		#ifdef __EMSCRIPTEN__
-		tick_thread = nullptr;
-		#else
-		const bool limit_spd = ShouldLimitSpeed(ModelDefinition);
-		if (limit_spd) {
-			tick_thread = new std::thread([this] {
-				auto iteration_end = std::chrono::steady_clock::now();
-				while (1) {
-					{
-						// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
-						if (!Running())
-							break;
-						TimerCallback();
-					}
-
-					iteration_end += std::chrono::milliseconds(timer_interval);
-					auto now = std::chrono::steady_clock::now();
-					if (iteration_end > now)
-						std::this_thread::sleep_until(iteration_end);
-					else // in case the computer is not fast enough or Paused
-						iteration_end = now;
-				}
-				});
-		}
-		else {
-			tick_thread = new std::thread([this] {
-				while (1) {
-					{
-						const std::lock_guard execution_lock(access_mx);
-						if (!Running())
-							break;
-						if (!Paused)
-							Tick();
-					}
-				}
-				});
-			SDL_AddTimer(
-				25,
-				[](Uint32 interval, void* param) -> Uint32 {
-					auto emu = ((Emulator*)param);
-					emu->chipset.EmulatorTick();
-					return interval;
-				},
-				this);
-		}
-		if (!ModelDefinition.real_hardware && limit_spd) {
-			SDL_AddTimer(
-				25,
-				[](Uint32 interval, void* param) -> Uint32 {
-					auto emu = ((Emulator*)param);
-					emu->chipset.EmulatorTick();
-					return interval;
-				},
-				this);
-		}
-		#endif
+		StartWorker();
 
 		RunStartupScript();
 
-		if (!IsEpsFamily(hardware_id) && hardware_id != HW_TI_MULTI_VIEW)
+		if (!chipset.Core().ResetBeforeStartup())
 			chipset.Reset();
 
 		if (argv_map.find("paused") != argv_map.end())
@@ -450,70 +395,15 @@ namespace casioemu {
 		cycles.Reset();
 		// EPS reset clears CPU/SFR state but preserves its RAM image. Do this before
 		// the worker starts so firmware sees a clean reset with the restored RAM.
-		if (IsEpsFamily(hardware_id) || hardware_id == HW_TI_MULTI_VIEW)
+		if (chipset.Core().ResetBeforeStartup())
 			chipset.Reset();
 		if (!headless) {
-		#ifdef __EMSCRIPTEN__
-			tick_thread = nullptr;
-		#else
-			const bool limit_spd = ShouldLimitSpeed(ModelDefinition);
-			if (limit_spd) {
-				tick_thread = new std::thread([this] {
-					auto iteration_end = std::chrono::steady_clock::now();
-					while (1) {
-						{
-							// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
-							if (!Running())
-								break;
-							TimerCallback();
-						}
-
-						iteration_end += std::chrono::milliseconds(timer_interval);
-						auto now = std::chrono::steady_clock::now();
-						if (iteration_end > now)
-							std::this_thread::sleep_until(iteration_end);
-						else // in case the computer is not fast enough or Paused
-							iteration_end = now;
-					}
-					});
-			}
-			else {
-				tick_thread = new std::thread([this] {
-					while (1) {
-						{
-							const std::lock_guard execution_lock(access_mx);
-							if (!Running())
-								break;
-							if (!Paused)
-								Tick();
-						}
-					}
-					});
-				SDL_AddTimer(
-					25,
-					[](Uint32 interval, void* param) -> Uint32 {
-						auto emu = ((Emulator*)param);
-						emu->chipset.EmulatorTick();
-						return interval;
-					},
-					this);
-			}
-			if (!ModelDefinition.real_hardware && limit_spd) {
-				SDL_AddTimer(
-					25,
-					[](Uint32 interval, void* param) -> Uint32 {
-						auto emu = ((Emulator*)param);
-						emu->chipset.EmulatorTick();
-						return interval;
-					},
-					this);
-			}
-		#endif
+			StartWorker();
 
 			RunStartupScript();
 		}
 
-		if (!IsEpsFamily(hardware_id) && hardware_id != HW_TI_MULTI_VIEW)
+		if (!chipset.Core().ResetBeforeStartup())
 			chipset.Reset();
 	}
 
@@ -619,12 +509,13 @@ namespace casioemu {
 
 	std::string Emulator::GetModelFilePath(std::string relative_path) const {
 		if (model_resources) return {};
-		return
 #ifdef __ANDROID__
-		(SDL_AndroidGetExternalStoragePath() / std::filesystem::path(model_path) / relative_path).string();
-#else
-			(std::filesystem::path(model_path) / relative_path).string();
+		// Absolute paths (the headless tool run through adb shell) need no
+		// storage root, and must not ask for one without a Java activity.
+		if (!std::filesystem::path(model_path).is_absolute())
+			return (SDL_AndroidGetExternalStoragePath() / std::filesystem::path(model_path) / relative_path).string();
 #endif
+		return (std::filesystem::path(model_path) / relative_path).string();
 	}
 
 	bool Emulator::HasModelResource(const std::string& name) const {
@@ -650,60 +541,68 @@ namespace casioemu {
 			throw std::runtime_error("Cannot write model resource: " + name);
 	}
 
+	void Emulator::StartWorker() {
+		#ifdef __EMSCRIPTEN__
+		tick_thread = nullptr;
+		#else
+		const bool limit_spd = ShouldLimitSpeed(ModelDefinition);
+		if (limit_spd) {
+			tick_thread = new std::thread([this] {
+				auto iteration_end = std::chrono::steady_clock::now();
+				while (1) {
+					{
+						// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
+						if (!Running())
+							break;
+						TimerCallback();
+					}
+
+					iteration_end += std::chrono::milliseconds(timer_interval);
+					auto now = std::chrono::steady_clock::now();
+					if (iteration_end > now)
+						std::this_thread::sleep_until(iteration_end);
+					else // in case the computer is not fast enough or Paused
+						iteration_end = now;
+				}
+				});
+		}
+		else {
+			tick_thread = new std::thread([this] {
+				while (1) {
+					{
+						const std::lock_guard execution_lock(access_mx);
+						if (!Running())
+							break;
+						if (!Paused)
+							Tick();
+					}
+				}
+				});
+			SDL_AddTimer(
+				25,
+				[](Uint32 interval, void* param) -> Uint32 {
+					auto emu = ((Emulator*)param);
+					emu->chipset.EmulatorTick();
+					return interval;
+				},
+				this);
+		}
+		if (!ModelDefinition.real_hardware && limit_spd) {
+			SDL_AddTimer(
+				25,
+				[](Uint32 interval, void* param) -> Uint32 {
+					auto emu = ((Emulator*)param);
+					emu->chipset.EmulatorTick();
+					return interval;
+				},
+				this);
+		}
+		#endif
+	}
+
 	void Emulator::TimerCallback() {
 		const std::lock_guard execution_lock(access_mx);
-		if (hardware_id == HW_TI_MULTI_VIEW) {
-			const auto elapsed = cycles.GetDelta();
-			if (Paused) { frame_cycle_remainder.store(0); return; }
-			const auto total = frame_cycle_remainder.load() + elapsed;
-			frame_cycle_remainder.store(total % 1000);
-			for (Uint64 i = 0; i < total / 1000 && !Paused; ++i) chipset.RunTiMultiViewFrame();
-			if (Paused) frame_cycle_remainder.store(0);
-			return;
-		}
-		// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
-		if (IsEpsFamily(hardware_id)) {
-			constexpr Uint64 cycles_per_eps_frame = 4000;
-			const auto cycles_to_emulate = cycles.GetDelta();
-			if (Paused) {
-				frame_cycle_remainder.store(0, std::memory_order_relaxed);
-				eps_timer1_cycle_remainder.store(0, std::memory_order_relaxed);
-				return;
-			}
-			frame_cycle_remainder.fetch_add(cycles_to_emulate, std::memory_order_relaxed);
-			Uint64 frames_run = 0;
-			while (frame_cycle_remainder.load(std::memory_order_relaxed) >= cycles_per_eps_frame) {
-				if (Paused) {
-					frame_cycle_remainder.store(0, std::memory_order_relaxed);
-					eps_timer1_cycle_remainder.store(0, std::memory_order_relaxed);
-					break;
-				}
-				uint32_t timer1_cycles = 0;
-				if (eps_timer1_source_hz != 0) {
-					const Uint64 timer1_numerator =
-						eps_timer1_cycle_remainder.fetch_add(cycles_per_eps_frame * eps_timer1_source_hz,
-							std::memory_order_relaxed) +
-						cycles_per_eps_frame * eps_timer1_source_hz;
-					timer1_cycles = static_cast<uint32_t>(timer1_numerator / cycles.cycles_per_second);
-					eps_timer1_cycle_remainder.store(timer1_numerator % cycles.cycles_per_second,
-						std::memory_order_relaxed);
-				}
-				if (chipset.RunEpsFrame(timer1_cycles)) {
-					SetPaused(true);
-					frame_cycle_remainder.store(0, std::memory_order_relaxed);
-					eps_timer1_cycle_remainder.store(0, std::memory_order_relaxed);
-					break;
-				}
-				frame_cycle_remainder.fetch_sub(cycles_per_eps_frame, std::memory_order_relaxed);
-				++frames_run;
-			}
-			return;
-		}
-
-		Uint64 cycles_to_emulate = cycles.GetDelta();
-		for (Uint64 ix = 0; ix != cycles_to_emulate; ++ix)
-			if (!Paused)
-				Tick();
+		chipset.Run(cycles.GetDelta());
 	}
 
 	void Emulator::Repaint() {
@@ -845,10 +744,14 @@ namespace casioemu {
 	void Emulator::ExecuteCommand(std::string command) {
 	}
 
+	void Emulator::SetJitEnabled(bool enabled) {
+		const std::lock_guard execution_lock(access_mx);
+		chipset.cpu.SetInterpreter(enabled ? CPU::Interpreter::Jit : CPU::Interpreter::Reference);
+	}
+
 	void Emulator::SetPaused(bool _paused) {
 		const std::lock_guard execution_lock(access_mx);
-		if (!_paused && chipset.t4x && chipset.t4x->LastDebugStop().stopped())
-			chipset.t4x->RequestContinue();
+		chipset.Core().OnPauseChanged(_paused);
 		Paused.store(_paused, std::memory_order_relaxed);
 	}
 

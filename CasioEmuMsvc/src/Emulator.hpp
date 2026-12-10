@@ -76,7 +76,7 @@ namespace casioemu {
 		std::atomic<uint32_t> capture_background_rgb{0xd6e3d6};
 #endif
 
-		std::thread* tick_thread;
+		std::thread* tick_thread = nullptr;
 
 		SpriteInfo interface_background;
 		SDL_Rect emu_rect{};
@@ -86,6 +86,7 @@ namespace casioemu {
 		 */
 		void LoadModelDefition();
 		void TimerCallback();
+		void StartWorker();
 		void SetupLuaAPI();
 		void SetupInternals();
 		void RunStartupScript();
@@ -148,6 +149,11 @@ namespace casioemu {
 		void SetClockSpeed(float speed);
 		bool GetPaused();
 		void SetPaused(bool paused);
+		// U8 CPU engine: JIT blocks inside CPU batches (where the host has a
+		// code generator; the predecoded interpreter runs other instructions),
+		// or the reference interpreter. Blocks are skipped automatically while
+		// breakpoints, hooks or other per-instruction observers are active.
+		void SetJitEnabled(bool enabled);
 		void RequestStep();
 		void UIEvent(SDL_Event event);
 		SDL_Renderer* GetRenderer();

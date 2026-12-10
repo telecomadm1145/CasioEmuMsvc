@@ -205,7 +205,7 @@ std::vector<UIWindow*> GetEditors() {
 		}
 		return windows;
 	}
-	SetupHook(on_memory_write, [](casioemu::MMU& mmu, MemoryEventArgs& mea) {
+	SetupHook(on_core_memory_write, [](casioemu::Chipset&, MemoryEventArgs& mea) {
 		if (mea.offset < 0x80000)
 			ram_edit_ov[mea.offset] = 255;
 	});

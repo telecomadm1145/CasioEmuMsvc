@@ -14,7 +14,8 @@ namespace casioemu {
 			region_BCDREGA, region_BCDREGB, region_BCDREGC, region_BCDREGD;
 
 		uint8_t data_BCDCMD, data_BCDCON, data_BCDMCN, data_BCDLLZ, data_BCDMLZ;
-		uint8_t BCDREG[4][12];
+		// Not cleared by Reset; zeroed once so reads before writes are deterministic.
+		uint8_t BCDREG[4][12]{};
 
 		uint8_t BCDMCN;
 		bool C_flag, Z_flag, macro_running;
@@ -54,6 +55,24 @@ namespace casioemu {
 		void Initialise();
 		void Reset();
 		void Tick();
+		// A running macro changes only this unit's registers, which are brought
+		// up to date when they are accessed (sync_owner: CPU batches advance
+		// this unit alone first) or when a quiet span is skipped (Advance). Its
+		// steps are events only while the CPU waits for the macro to end (a
+		// command or macro request is pending), so that it resumes on time.
+		uint64_t NextEventIn() const override { return macro_running && (BCDCMD_pend || BCDMCR_pend) ? 1 : NoEvent; }
+		void Advance(uint64_t ticks) override {
+			while (ticks-- && macro_running) Tick();
+		}
+		void SaveTimingState(std::ostream& os) override {
+			Binary::Write(os, macro_running);
+			Binary::Write(os, BCDCMD_pend);
+			Binary::Write(os, BCDMCR_pend);
+			if (macro_running) {
+				Binary::Write(os, pgm_counter);
+				Binary::Write(os, BCDMCN);
+			}
+		}
 
 		void RunCommand(uint8_t);
 		void StartMacro(uint8_t);
@@ -109,6 +128,11 @@ namespace casioemu {
 		region_BCDREGB.Setup(0xF4A0, 12, "BCD/BCDREGB", BCDREG[1], ReadReg, WriteReg, emulator);
 		region_BCDREGC.Setup(0xF4C0, 12, "BCD/BCDREGC", BCDREG[2], ReadReg, WriteReg, emulator);
 		region_BCDREGD.Setup(0xF4E0, 12, "BCD/BCDREGD", BCDREG[3], ReadReg, WriteReg, emulator);
+		// The handlers touch only this unit (and stop the CPU while a macro
+		// runs), so CPU batches need not sync the rest of the machine for them.
+		for (auto* region : {&region_BCDCMD, &region_BCDCON, &region_BCDMCN, &region_BCDMCR, &region_BCDFLG, &region_BCDLLZ,
+				 &region_BCDMLZ, &region_BCDREGA, &region_BCDREGB, &region_BCDREGC, &region_BCDREGD})
+			region->sync_owner = this;
 	}
 
 	void BCDCalc::Tick() {

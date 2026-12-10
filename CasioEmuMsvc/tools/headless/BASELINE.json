@@ -1,0 +1,1473 @@
+{
+  "created_utc": "2026-11-14T08:14:41.874634+00:00",
+  "platform": "Windows-10-10.0.26200-SP0",
+  "processor": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
+  "tool": "C:\\Users\\ASUS\\Documents\\CEM\\CasioEmuMsvc\\build-rel\\CasioEmuMsvc\\cemu_headless.exe",
+  "repeat": 3,
+  "complete": true,
+  "source_base": "9f214ed + P0 working tree changes",
+  "compiler": "MSVC 14.44.35207",
+  "build": "Windows x64 Release /O2 /Ob2 /DNDEBUG, _CL_=/Z7",
+  "cpu": "Intel Core Ultra 7 255HX",
+  "tool_sha256": "56fe36515e3951aeeda29a8656f997f448e4b23a2352b53baf81d14fcc286f68",
+  "models": {
+    "fx-82CN CW": {
+      "hardware_id": 5,
+      "real_hardware": true,
+      "sha256": {
+        "config.json": "a91ddc08c7576f4b4387cd45932d25939a72d94cde3dee24fda7d374672785bc",
+        "rom.bin": "8d875e65a3e7a9b69103ee3ece8979a704ee727c031af1b7b1dced2d6304a1cd"
+      }
+    },
+    "fx-95CN CW": {
+      "hardware_id": 5,
+      "real_hardware": false,
+      "sha256": {
+        "config.json": "4c04645fc1f138b1c374e03b2dbf0b616d6cc229d0e18ea8b196ca1bb1de44f6",
+        "rom.bin": "139b9a5d58e358fe9bb21d2abbe46ed562061efc8e106e28604bcd1b7ed59b05"
+      }
+    },
+    "fx-991CN CW": {
+      "hardware_id": 5,
+      "real_hardware": true,
+      "sha256": {
+        "config.json": "a91ddc08c7576f4b4387cd45932d25939a72d94cde3dee24fda7d374672785bc",
+        "rom.bin": "4ab4791609cc8686fc6b4d1be34b3e6d19b3eb700abe8c9e3edd91ff2813471f"
+      }
+    },
+    "fx-991CN CW Sample": {
+      "hardware_id": 5,
+      "real_hardware": false,
+      "sha256": {
+        "config.json": "b857e607cc4f03891c40bd2ccb4908bf04e5d563c5c33126d1887ec6d3cc5702",
+        "rom.bin": "0ee6858fc1f1ed2c7aa1015d18cc39e72bc8a929d2c5c14f3738d442b4124654"
+      }
+    },
+    "fx-999CN CW": {
+      "hardware_id": 5,
+      "real_hardware": true,
+      "sha256": {
+        "config.json": "a91ddc08c7576f4b4387cd45932d25939a72d94cde3dee24fda7d374672785bc",
+        "rom.bin": "edd637272dbafee84613505fbf40181fd3544f4764a44f2d7e88b8387ccf622c"
+      }
+    },
+    "fx-999CN CW Sample": {
+      "hardware_id": 5,
+      "real_hardware": false,
+      "sha256": {
+        "config.json": "b355fc1976dfdeea37b99371e066fb1013ae8a685e55c7644c59a043537c9edd",
+        "rom.bin": "d6a310234e4316d8a15056810b185b06e8add59a272c800404fba50d7501bf3a"
+      }
+    },
+    "FY528A": {
+      "hardware_id": 5,
+      "real_hardware": true,
+      "sha256": {
+        "config.json": "a91ddc08c7576f4b4387cd45932d25939a72d94cde3dee24fda7d374672785bc",
+        "rom.bin": "8169d6e47ad88670725203f169a0f2eb0700561e7da8f75af7e9a3a1adc13068"
+      }
+    }
+  },
+  "results": [
+    {
+      "model": "fx-82CN CW",
+      "workload": "boot",
+      "options": {
+        "description": "Power-on and idle on the home screen.",
+        "boot": 8000000,
+        "ticks": 8000000,
+        "keys": []
+      },
+      "median": {
+        "ticks": 16000000.0,
+        "instructions": 560323.0,
+        "wall_seconds": 0.436,
+        "mticks_per_second": 36.7,
+        "mips": 1.29,
+        "cpu_percent_estimate": 4.6
+      },
+      "runs": [
+        {
+          "ticks": 16000000.0,
+          "instructions": 560323.0,
+          "wall_seconds": 0.436,
+          "mticks_per_second": 36.7,
+          "mips": 1.29,
+          "cpu_percent_estimate": 4.5,
+          "state_hash": "29d40a672b32c12d"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 560323.0,
+          "wall_seconds": 0.427,
+          "mticks_per_second": 37.44,
+          "mips": 1.31,
+          "cpu_percent_estimate": 4.6,
+          "state_hash": "29d40a672b32c12d"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 560323.0,
+          "wall_seconds": 0.442,
+          "mticks_per_second": 36.23,
+          "mips": 1.27,
+          "cpu_percent_estimate": 4.6,
+          "state_hash": "29d40a672b32c12d"
+        }
+      ]
+    },
+    {
+      "model": "fx-82CN CW",
+      "workload": "type",
+      "options": {
+        "description": "Open Calculate, type and evaluate a few expressions, scroll history. Mostly HALT between keys.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x00",
+          "0x10",
+          "0x20",
+          "0x01",
+          "0x11",
+          "0x21",
+          "0x02",
+          "0x31",
+          "0x12",
+          "0x22",
+          "0x02",
+          "0x41",
+          "0x21",
+          "0x60",
+          "0x37",
+          "0x35",
+          "0x60",
+          "0x10",
+          "0x30",
+          "0x20",
+          "0x60"
+        ]
+      },
+      "median": {
+        "ticks": 20800000.0,
+        "instructions": 2559884.0,
+        "wall_seconds": 0.682,
+        "mticks_per_second": 30.49,
+        "mips": 3.75,
+        "cpu_percent_estimate": 15.0
+      },
+      "runs": [
+        {
+          "ticks": 20800000.0,
+          "instructions": 2559884.0,
+          "wall_seconds": 0.725,
+          "mticks_per_second": 28.71,
+          "mips": 3.53,
+          "cpu_percent_estimate": 15.0,
+          "state_hash": "5e8048fae431bee3"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2559884.0,
+          "wall_seconds": 0.665,
+          "mticks_per_second": 31.29,
+          "mips": 3.85,
+          "cpu_percent_estimate": 15.0,
+          "state_hash": "5e8048fae431bee3"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2559884.0,
+          "wall_seconds": 0.682,
+          "mticks_per_second": 30.49,
+          "mips": 3.75,
+          "cpu_percent_estimate": 15.2,
+          "state_hash": "5e8048fae431bee3"
+        }
+      ]
+    },
+    {
+      "model": "fx-82CN CW",
+      "workload": "int",
+      "options": {
+        "description": "Integral of sin(x) from 0 to 100, evaluated 11 times. CPU-bound phases.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x05",
+          "0x31",
+          "0x26",
+          "0x64",
+          "0x37",
+          "0x00",
+          "0x64",
+          "0x64",
+          "0x46",
+          "0x13",
+          "0x04",
+          "0x53",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000"
+        ]
+      },
+      "median": {
+        "ticks": 54600000.0,
+        "instructions": 3770887.0,
+        "wall_seconds": 1.647,
+        "mticks_per_second": 33.15,
+        "mips": 2.29,
+        "cpu_percent_estimate": 9.2
+      },
+      "runs": [
+        {
+          "ticks": 54600000.0,
+          "instructions": 3770887.0,
+          "wall_seconds": 1.667,
+          "mticks_per_second": 32.76,
+          "mips": 2.26,
+          "cpu_percent_estimate": 9.6,
+          "state_hash": "b1cdb52aefa05bd2"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 3770887.0,
+          "wall_seconds": 1.647,
+          "mticks_per_second": 33.15,
+          "mips": 2.29,
+          "cpu_percent_estimate": 9.2,
+          "state_hash": "b1cdb52aefa05bd2"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 3770887.0,
+          "wall_seconds": 1.609,
+          "mticks_per_second": 33.93,
+          "mips": 2.34,
+          "cpu_percent_estimate": 9.0,
+          "state_hash": "b1cdb52aefa05bd2"
+        }
+      ]
+    },
+    {
+      "model": "fx-95CN CW",
+      "workload": "boot",
+      "options": {
+        "description": "Power-on and idle on the home screen.",
+        "boot": 8000000,
+        "ticks": 8000000,
+        "keys": []
+      },
+      "median": {
+        "ticks": 16000000.0,
+        "instructions": 572662.0,
+        "wall_seconds": 0.447,
+        "mticks_per_second": 35.82,
+        "mips": 1.28,
+        "cpu_percent_estimate": 3.8
+      },
+      "runs": [
+        {
+          "ticks": 16000000.0,
+          "instructions": 572662.0,
+          "wall_seconds": 0.442,
+          "mticks_per_second": 36.23,
+          "mips": 1.3,
+          "cpu_percent_estimate": 3.9,
+          "state_hash": "2713d168364bc416"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 572662.0,
+          "wall_seconds": 0.447,
+          "mticks_per_second": 35.82,
+          "mips": 1.28,
+          "cpu_percent_estimate": 3.8,
+          "state_hash": "2713d168364bc416"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 572662.0,
+          "wall_seconds": 0.45,
+          "mticks_per_second": 35.52,
+          "mips": 1.27,
+          "cpu_percent_estimate": 3.6,
+          "state_hash": "2713d168364bc416"
+        }
+      ]
+    },
+    {
+      "model": "fx-95CN CW",
+      "workload": "type",
+      "options": {
+        "description": "Open Calculate, type and evaluate a few expressions, scroll history. Mostly HALT between keys.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x00",
+          "0x10",
+          "0x20",
+          "0x01",
+          "0x11",
+          "0x21",
+          "0x02",
+          "0x31",
+          "0x12",
+          "0x22",
+          "0x02",
+          "0x41",
+          "0x21",
+          "0x60",
+          "0x37",
+          "0x35",
+          "0x60",
+          "0x10",
+          "0x30",
+          "0x20",
+          "0x60"
+        ]
+      },
+      "median": {
+        "ticks": 20800000.0,
+        "instructions": 2905282.0,
+        "wall_seconds": 0.71,
+        "mticks_per_second": 29.3,
+        "mips": 4.09,
+        "cpu_percent_estimate": 13.4
+      },
+      "runs": [
+        {
+          "ticks": 20800000.0,
+          "instructions": 2905282.0,
+          "wall_seconds": 0.674,
+          "mticks_per_second": 30.85,
+          "mips": 4.31,
+          "cpu_percent_estimate": 13.3,
+          "state_hash": "3e541c3f481c894a"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2905282.0,
+          "wall_seconds": 0.721,
+          "mticks_per_second": 28.84,
+          "mips": 4.03,
+          "cpu_percent_estimate": 13.5,
+          "state_hash": "3e541c3f481c894a"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2905282.0,
+          "wall_seconds": 0.71,
+          "mticks_per_second": 29.3,
+          "mips": 4.09,
+          "cpu_percent_estimate": 13.4,
+          "state_hash": "3e541c3f481c894a"
+        }
+      ]
+    },
+    {
+      "model": "fx-95CN CW",
+      "workload": "int",
+      "options": {
+        "description": "Integral of sin(x) from 0 to 100, evaluated 11 times. CPU-bound phases.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x05",
+          "0x31",
+          "0x26",
+          "0x64",
+          "0x37",
+          "0x00",
+          "0x64",
+          "0x64",
+          "0x46",
+          "0x13",
+          "0x04",
+          "0x53",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000"
+        ]
+      },
+      "median": {
+        "ticks": 54600000.0,
+        "instructions": 5142056.0,
+        "wall_seconds": 1.728,
+        "mticks_per_second": 31.59,
+        "mips": 2.98,
+        "cpu_percent_estimate": 9.6
+      },
+      "runs": [
+        {
+          "ticks": 54600000.0,
+          "instructions": 5142056.0,
+          "wall_seconds": 1.748,
+          "mticks_per_second": 31.24,
+          "mips": 2.94,
+          "cpu_percent_estimate": 9.6,
+          "state_hash": "8c7e1ffc0a34208b"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 5142056.0,
+          "wall_seconds": 1.728,
+          "mticks_per_second": 31.61,
+          "mips": 2.98,
+          "cpu_percent_estimate": 9.4,
+          "state_hash": "8c7e1ffc0a34208b"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 5142056.0,
+          "wall_seconds": 1.728,
+          "mticks_per_second": 31.59,
+          "mips": 2.98,
+          "cpu_percent_estimate": 9.6,
+          "state_hash": "8c7e1ffc0a34208b"
+        }
+      ]
+    },
+    {
+      "model": "fx-991CN CW",
+      "workload": "boot",
+      "options": {
+        "description": "Power-on and idle on the home screen.",
+        "boot": 8000000,
+        "ticks": 8000000,
+        "keys": []
+      },
+      "median": {
+        "ticks": 16000000.0,
+        "instructions": 584887.0,
+        "wall_seconds": 0.445,
+        "mticks_per_second": 35.96,
+        "mips": 1.31,
+        "cpu_percent_estimate": 5.1
+      },
+      "runs": [
+        {
+          "ticks": 16000000.0,
+          "instructions": 584887.0,
+          "wall_seconds": 0.44,
+          "mticks_per_second": 36.37,
+          "mips": 1.33,
+          "cpu_percent_estimate": 5.3,
+          "state_hash": "3410a1c758178e5d"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 584887.0,
+          "wall_seconds": 0.445,
+          "mticks_per_second": 35.96,
+          "mips": 1.31,
+          "cpu_percent_estimate": 4.9,
+          "state_hash": "3410a1c758178e5d"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 584887.0,
+          "wall_seconds": 0.469,
+          "mticks_per_second": 34.12,
+          "mips": 1.25,
+          "cpu_percent_estimate": 5.1,
+          "state_hash": "3410a1c758178e5d"
+        }
+      ]
+    },
+    {
+      "model": "fx-991CN CW",
+      "workload": "type",
+      "options": {
+        "description": "Open Calculate, type and evaluate a few expressions, scroll history. Mostly HALT between keys.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x00",
+          "0x10",
+          "0x20",
+          "0x01",
+          "0x11",
+          "0x21",
+          "0x02",
+          "0x31",
+          "0x12",
+          "0x22",
+          "0x02",
+          "0x41",
+          "0x21",
+          "0x60",
+          "0x37",
+          "0x35",
+          "0x60",
+          "0x10",
+          "0x30",
+          "0x20",
+          "0x60"
+        ]
+      },
+      "median": {
+        "ticks": 20800000.0,
+        "instructions": 2584547.0,
+        "wall_seconds": 0.687,
+        "mticks_per_second": 30.29,
+        "mips": 3.76,
+        "cpu_percent_estimate": 15.1
+      },
+      "runs": [
+        {
+          "ticks": 20800000.0,
+          "instructions": 2584547.0,
+          "wall_seconds": 0.705,
+          "mticks_per_second": 29.51,
+          "mips": 3.67,
+          "cpu_percent_estimate": 15.3,
+          "state_hash": "4aa1ad02b9dad2f9"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2584547.0,
+          "wall_seconds": 0.687,
+          "mticks_per_second": 30.29,
+          "mips": 3.76,
+          "cpu_percent_estimate": 14.8,
+          "state_hash": "4aa1ad02b9dad2f9"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2584547.0,
+          "wall_seconds": 0.684,
+          "mticks_per_second": 30.41,
+          "mips": 3.78,
+          "cpu_percent_estimate": 15.1,
+          "state_hash": "4aa1ad02b9dad2f9"
+        }
+      ]
+    },
+    {
+      "model": "fx-991CN CW",
+      "workload": "int",
+      "options": {
+        "description": "Integral of sin(x) from 0 to 100, evaluated 11 times. CPU-bound phases.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x05",
+          "0x31",
+          "0x26",
+          "0x64",
+          "0x37",
+          "0x00",
+          "0x64",
+          "0x64",
+          "0x46",
+          "0x13",
+          "0x04",
+          "0x53",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000"
+        ]
+      },
+      "median": {
+        "ticks": 54600000.0,
+        "instructions": 10923751.0,
+        "wall_seconds": 2.032,
+        "mticks_per_second": 26.87,
+        "mips": 5.38,
+        "cpu_percent_estimate": 21.6
+      },
+      "runs": [
+        {
+          "ticks": 54600000.0,
+          "instructions": 10923751.0,
+          "wall_seconds": 2.032,
+          "mticks_per_second": 26.87,
+          "mips": 5.38,
+          "cpu_percent_estimate": 21.8,
+          "state_hash": "3ad2b73133e44491"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 10923751.0,
+          "wall_seconds": 1.973,
+          "mticks_per_second": 27.68,
+          "mips": 5.54,
+          "cpu_percent_estimate": 21.6,
+          "state_hash": "3ad2b73133e44491"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 10923751.0,
+          "wall_seconds": 2.085,
+          "mticks_per_second": 26.19,
+          "mips": 5.24,
+          "cpu_percent_estimate": 21.6,
+          "state_hash": "3ad2b73133e44491"
+        }
+      ]
+    },
+    {
+      "model": "fx-991CN CW Sample",
+      "workload": "boot",
+      "options": {
+        "description": "Power-on and idle on the home screen.",
+        "boot": 8000000,
+        "ticks": 8000000,
+        "keys": []
+      },
+      "median": {
+        "ticks": 16000000.0,
+        "instructions": 582258.0,
+        "wall_seconds": 0.469,
+        "mticks_per_second": 34.13,
+        "mips": 1.24,
+        "cpu_percent_estimate": 4.3
+      },
+      "runs": [
+        {
+          "ticks": 16000000.0,
+          "instructions": 582258.0,
+          "wall_seconds": 0.469,
+          "mticks_per_second": 34.13,
+          "mips": 1.24,
+          "cpu_percent_estimate": 3.7,
+          "state_hash": "92190fa16b2977da"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 582258.0,
+          "wall_seconds": 0.464,
+          "mticks_per_second": 34.48,
+          "mips": 1.25,
+          "cpu_percent_estimate": 5.4,
+          "state_hash": "92190fa16b2977da"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 582258.0,
+          "wall_seconds": 0.479,
+          "mticks_per_second": 33.43,
+          "mips": 1.22,
+          "cpu_percent_estimate": 4.3,
+          "state_hash": "92190fa16b2977da"
+        }
+      ]
+    },
+    {
+      "model": "fx-991CN CW Sample",
+      "workload": "type",
+      "options": {
+        "description": "Open Calculate, type and evaluate a few expressions, scroll history. Mostly HALT between keys.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x00",
+          "0x10",
+          "0x20",
+          "0x01",
+          "0x11",
+          "0x21",
+          "0x02",
+          "0x31",
+          "0x12",
+          "0x22",
+          "0x02",
+          "0x41",
+          "0x21",
+          "0x60",
+          "0x37",
+          "0x35",
+          "0x60",
+          "0x10",
+          "0x30",
+          "0x20",
+          "0x60"
+        ]
+      },
+      "median": {
+        "ticks": 20800000.0,
+        "instructions": 2914974.0,
+        "wall_seconds": 0.688,
+        "mticks_per_second": 30.24,
+        "mips": 4.24,
+        "cpu_percent_estimate": 13.5
+      },
+      "runs": [
+        {
+          "ticks": 20800000.0,
+          "instructions": 2914974.0,
+          "wall_seconds": 0.688,
+          "mticks_per_second": 30.24,
+          "mips": 4.24,
+          "cpu_percent_estimate": 13.5,
+          "state_hash": "27b9786116515ba0"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2914974.0,
+          "wall_seconds": 0.681,
+          "mticks_per_second": 30.54,
+          "mips": 4.28,
+          "cpu_percent_estimate": 12.9,
+          "state_hash": "27b9786116515ba0"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2914974.0,
+          "wall_seconds": 0.739,
+          "mticks_per_second": 28.15,
+          "mips": 3.94,
+          "cpu_percent_estimate": 13.6,
+          "state_hash": "27b9786116515ba0"
+        }
+      ]
+    },
+    {
+      "model": "fx-991CN CW Sample",
+      "workload": "int",
+      "options": {
+        "description": "Integral of sin(x) from 0 to 100, evaluated 11 times. CPU-bound phases.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x05",
+          "0x31",
+          "0x26",
+          "0x64",
+          "0x37",
+          "0x00",
+          "0x64",
+          "0x64",
+          "0x46",
+          "0x13",
+          "0x04",
+          "0x53",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000"
+        ]
+      },
+      "median": {
+        "ticks": 54600000.0,
+        "instructions": 12019575.0,
+        "wall_seconds": 1.956,
+        "mticks_per_second": 27.91,
+        "mips": 6.14,
+        "cpu_percent_estimate": 20.5
+      },
+      "runs": [
+        {
+          "ticks": 54600000.0,
+          "instructions": 12019575.0,
+          "wall_seconds": 1.931,
+          "mticks_per_second": 28.28,
+          "mips": 6.22,
+          "cpu_percent_estimate": 20.6,
+          "state_hash": "a452d52b7b81cf96"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 12019575.0,
+          "wall_seconds": 1.956,
+          "mticks_per_second": 27.91,
+          "mips": 6.14,
+          "cpu_percent_estimate": 20.5,
+          "state_hash": "a452d52b7b81cf96"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 12019575.0,
+          "wall_seconds": 2.092,
+          "mticks_per_second": 26.1,
+          "mips": 5.75,
+          "cpu_percent_estimate": 20.1,
+          "state_hash": "a452d52b7b81cf96"
+        }
+      ]
+    },
+    {
+      "model": "fx-999CN CW",
+      "workload": "boot",
+      "options": {
+        "description": "Power-on and idle on the home screen.",
+        "boot": 8000000,
+        "ticks": 8000000,
+        "keys": []
+      },
+      "median": {
+        "ticks": 16000000.0,
+        "instructions": 616584.0,
+        "wall_seconds": 0.422,
+        "mticks_per_second": 37.96,
+        "mips": 1.46,
+        "cpu_percent_estimate": 5.0
+      },
+      "runs": [
+        {
+          "ticks": 16000000.0,
+          "instructions": 616584.0,
+          "wall_seconds": 0.433,
+          "mticks_per_second": 36.98,
+          "mips": 1.43,
+          "cpu_percent_estimate": 4.6,
+          "state_hash": "36cd1f79a1fa5158"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 616584.0,
+          "wall_seconds": 0.422,
+          "mticks_per_second": 37.96,
+          "mips": 1.46,
+          "cpu_percent_estimate": 5.3,
+          "state_hash": "36cd1f79a1fa5158"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 616584.0,
+          "wall_seconds": 0.421,
+          "mticks_per_second": 38.01,
+          "mips": 1.46,
+          "cpu_percent_estimate": 5.0,
+          "state_hash": "36cd1f79a1fa5158"
+        }
+      ]
+    },
+    {
+      "model": "fx-999CN CW",
+      "workload": "type",
+      "options": {
+        "description": "Open Calculate, type and evaluate a few expressions, scroll history. Mostly HALT between keys.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x00",
+          "0x10",
+          "0x20",
+          "0x01",
+          "0x11",
+          "0x21",
+          "0x02",
+          "0x31",
+          "0x12",
+          "0x22",
+          "0x02",
+          "0x41",
+          "0x21",
+          "0x60",
+          "0x37",
+          "0x35",
+          "0x60",
+          "0x10",
+          "0x30",
+          "0x20",
+          "0x60"
+        ]
+      },
+      "median": {
+        "ticks": 20800000.0,
+        "instructions": 2616552.0,
+        "wall_seconds": 0.682,
+        "mticks_per_second": 30.51,
+        "mips": 3.84,
+        "cpu_percent_estimate": 15.0
+      },
+      "runs": [
+        {
+          "ticks": 20800000.0,
+          "instructions": 2616552.0,
+          "wall_seconds": 0.662,
+          "mticks_per_second": 31.42,
+          "mips": 3.95,
+          "cpu_percent_estimate": 15.0,
+          "state_hash": "016634fdcb863dbb"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2616552.0,
+          "wall_seconds": 0.682,
+          "mticks_per_second": 30.51,
+          "mips": 3.84,
+          "cpu_percent_estimate": 14.9,
+          "state_hash": "016634fdcb863dbb"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2616552.0,
+          "wall_seconds": 0.69,
+          "mticks_per_second": 30.13,
+          "mips": 3.79,
+          "cpu_percent_estimate": 15.3,
+          "state_hash": "016634fdcb863dbb"
+        }
+      ]
+    },
+    {
+      "model": "fx-999CN CW",
+      "workload": "int",
+      "options": {
+        "description": "Integral of sin(x) from 0 to 100, evaluated 11 times. CPU-bound phases.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x05",
+          "0x31",
+          "0x26",
+          "0x64",
+          "0x37",
+          "0x00",
+          "0x64",
+          "0x64",
+          "0x46",
+          "0x13",
+          "0x04",
+          "0x53",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000"
+        ]
+      },
+      "median": {
+        "ticks": 54600000.0,
+        "instructions": 10957230.0,
+        "wall_seconds": 1.968,
+        "mticks_per_second": 27.75,
+        "mips": 5.57,
+        "cpu_percent_estimate": 21.7
+      },
+      "runs": [
+        {
+          "ticks": 54600000.0,
+          "instructions": 10957230.0,
+          "wall_seconds": 1.995,
+          "mticks_per_second": 27.38,
+          "mips": 5.49,
+          "cpu_percent_estimate": 21.6,
+          "state_hash": "719983e857391844"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 10957230.0,
+          "wall_seconds": 1.96,
+          "mticks_per_second": 27.85,
+          "mips": 5.59,
+          "cpu_percent_estimate": 21.7,
+          "state_hash": "719983e857391844"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 10957230.0,
+          "wall_seconds": 1.968,
+          "mticks_per_second": 27.75,
+          "mips": 5.57,
+          "cpu_percent_estimate": 21.7,
+          "state_hash": "719983e857391844"
+        }
+      ]
+    },
+    {
+      "model": "fx-999CN CW Sample",
+      "workload": "boot",
+      "options": {
+        "description": "Power-on and idle on the home screen.",
+        "boot": 8000000,
+        "ticks": 8000000,
+        "keys": []
+      },
+      "median": {
+        "ticks": 16000000.0,
+        "instructions": 613911.0,
+        "wall_seconds": 0.463,
+        "mticks_per_second": 34.56,
+        "mips": 1.33,
+        "cpu_percent_estimate": 4.1
+      },
+      "runs": [
+        {
+          "ticks": 16000000.0,
+          "instructions": 613911.0,
+          "wall_seconds": 0.44,
+          "mticks_per_second": 36.34,
+          "mips": 1.39,
+          "cpu_percent_estimate": 4.1,
+          "state_hash": "02bade625bd992ca"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 613911.0,
+          "wall_seconds": 0.463,
+          "mticks_per_second": 34.56,
+          "mips": 1.33,
+          "cpu_percent_estimate": 3.8,
+          "state_hash": "02bade625bd992ca"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 613911.0,
+          "wall_seconds": 0.475,
+          "mticks_per_second": 33.69,
+          "mips": 1.29,
+          "cpu_percent_estimate": 4.1,
+          "state_hash": "02bade625bd992ca"
+        }
+      ]
+    },
+    {
+      "model": "fx-999CN CW Sample",
+      "workload": "type",
+      "options": {
+        "description": "Open Calculate, type and evaluate a few expressions, scroll history. Mostly HALT between keys.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x00",
+          "0x10",
+          "0x20",
+          "0x01",
+          "0x11",
+          "0x21",
+          "0x02",
+          "0x31",
+          "0x12",
+          "0x22",
+          "0x02",
+          "0x41",
+          "0x21",
+          "0x60",
+          "0x37",
+          "0x35",
+          "0x60",
+          "0x10",
+          "0x30",
+          "0x20",
+          "0x60"
+        ]
+      },
+      "median": {
+        "ticks": 20800000.0,
+        "instructions": 2946999.0,
+        "wall_seconds": 0.704,
+        "mticks_per_second": 29.56,
+        "mips": 4.19,
+        "cpu_percent_estimate": 13.3
+      },
+      "runs": [
+        {
+          "ticks": 20800000.0,
+          "instructions": 2946999.0,
+          "wall_seconds": 0.698,
+          "mticks_per_second": 29.8,
+          "mips": 4.22,
+          "cpu_percent_estimate": 12.4,
+          "state_hash": "a2730cafb50aa6a6"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2946999.0,
+          "wall_seconds": 0.704,
+          "mticks_per_second": 29.56,
+          "mips": 4.19,
+          "cpu_percent_estimate": 13.3,
+          "state_hash": "a2730cafb50aa6a6"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2946999.0,
+          "wall_seconds": 0.715,
+          "mticks_per_second": 29.08,
+          "mips": 4.12,
+          "cpu_percent_estimate": 13.5,
+          "state_hash": "a2730cafb50aa6a6"
+        }
+      ]
+    },
+    {
+      "model": "fx-999CN CW Sample",
+      "workload": "int",
+      "options": {
+        "description": "Integral of sin(x) from 0 to 100, evaluated 11 times. CPU-bound phases.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x05",
+          "0x31",
+          "0x26",
+          "0x64",
+          "0x37",
+          "0x00",
+          "0x64",
+          "0x64",
+          "0x46",
+          "0x13",
+          "0x04",
+          "0x53",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000"
+        ]
+      },
+      "median": {
+        "ticks": 54600000.0,
+        "instructions": 12053364.0,
+        "wall_seconds": 1.943,
+        "mticks_per_second": 28.11,
+        "mips": 6.21,
+        "cpu_percent_estimate": 20.5
+      },
+      "runs": [
+        {
+          "ticks": 54600000.0,
+          "instructions": 12053364.0,
+          "wall_seconds": 1.943,
+          "mticks_per_second": 28.11,
+          "mips": 6.21,
+          "cpu_percent_estimate": 20.4,
+          "state_hash": "4f9bba391a0911cc"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 12053364.0,
+          "wall_seconds": 1.947,
+          "mticks_per_second": 28.04,
+          "mips": 6.19,
+          "cpu_percent_estimate": 20.6,
+          "state_hash": "4f9bba391a0911cc"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 12053364.0,
+          "wall_seconds": 1.933,
+          "mticks_per_second": 28.25,
+          "mips": 6.24,
+          "cpu_percent_estimate": 20.5,
+          "state_hash": "4f9bba391a0911cc"
+        }
+      ]
+    },
+    {
+      "model": "FY528A",
+      "workload": "boot",
+      "options": {
+        "description": "Power-on and idle on the home screen.",
+        "boot": 8000000,
+        "ticks": 8000000,
+        "keys": []
+      },
+      "median": {
+        "ticks": 16000000.0,
+        "instructions": 637294.0,
+        "wall_seconds": 0.442,
+        "mticks_per_second": 36.22,
+        "mips": 1.44,
+        "cpu_percent_estimate": 5.3
+      },
+      "runs": [
+        {
+          "ticks": 16000000.0,
+          "instructions": 637294.0,
+          "wall_seconds": 0.442,
+          "mticks_per_second": 36.22,
+          "mips": 1.44,
+          "cpu_percent_estimate": 4.9,
+          "state_hash": "ae26cd218884a7e8"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 637294.0,
+          "wall_seconds": 0.463,
+          "mticks_per_second": 34.58,
+          "mips": 1.38,
+          "cpu_percent_estimate": 5.4,
+          "state_hash": "ae26cd218884a7e8"
+        },
+        {
+          "ticks": 16000000.0,
+          "instructions": 637294.0,
+          "wall_seconds": 0.441,
+          "mticks_per_second": 36.24,
+          "mips": 1.44,
+          "cpu_percent_estimate": 5.3,
+          "state_hash": "ae26cd218884a7e8"
+        }
+      ]
+    },
+    {
+      "model": "FY528A",
+      "workload": "type",
+      "options": {
+        "description": "Open Calculate, type and evaluate a few expressions, scroll history. Mostly HALT between keys.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x00",
+          "0x10",
+          "0x20",
+          "0x01",
+          "0x11",
+          "0x21",
+          "0x02",
+          "0x31",
+          "0x12",
+          "0x22",
+          "0x02",
+          "0x41",
+          "0x21",
+          "0x60",
+          "0x37",
+          "0x35",
+          "0x60",
+          "0x10",
+          "0x30",
+          "0x20",
+          "0x60"
+        ]
+      },
+      "median": {
+        "ticks": 20800000.0,
+        "instructions": 2553078.0,
+        "wall_seconds": 0.669,
+        "mticks_per_second": 31.11,
+        "mips": 3.82,
+        "cpu_percent_estimate": 14.7
+      },
+      "runs": [
+        {
+          "ticks": 20800000.0,
+          "instructions": 2553078.0,
+          "wall_seconds": 0.68,
+          "mticks_per_second": 30.6,
+          "mips": 3.76,
+          "cpu_percent_estimate": 15.0,
+          "state_hash": "70a56e06e1924586"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2553078.0,
+          "wall_seconds": 0.669,
+          "mticks_per_second": 31.11,
+          "mips": 3.82,
+          "cpu_percent_estimate": 14.7,
+          "state_hash": "70a56e06e1924586"
+        },
+        {
+          "ticks": 20800000.0,
+          "instructions": 2553078.0,
+          "wall_seconds": 0.65,
+          "mticks_per_second": 31.99,
+          "mips": 3.93,
+          "cpu_percent_estimate": 14.7,
+          "state_hash": "70a56e06e1924586"
+        }
+      ]
+    },
+    {
+      "model": "FY528A",
+      "workload": "int",
+      "options": {
+        "description": "Integral of sin(x) from 0 to 100, evaluated 11 times. CPU-bound phases.",
+        "boot": 8000000,
+        "ticks": 4000000,
+        "keys": [
+          "0x36",
+          "0x05",
+          "0x31",
+          "0x26",
+          "0x64",
+          "0x37",
+          "0x00",
+          "0x64",
+          "0x64",
+          "0x46",
+          "0x13",
+          "0x04",
+          "0x53",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000",
+          "0x60",
+          "wait:3000000"
+        ]
+      },
+      "median": {
+        "ticks": 54600000.0,
+        "instructions": 11030581.0,
+        "wall_seconds": 2.019,
+        "mticks_per_second": 27.04,
+        "mips": 5.46,
+        "cpu_percent_estimate": 21.7
+      },
+      "runs": [
+        {
+          "ticks": 54600000.0,
+          "instructions": 11030581.0,
+          "wall_seconds": 2.019,
+          "mticks_per_second": 27.04,
+          "mips": 5.46,
+          "cpu_percent_estimate": 21.7,
+          "state_hash": "dc0d20d36f93c2d6"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 11030581.0,
+          "wall_seconds": 2.051,
+          "mticks_per_second": 26.62,
+          "mips": 5.38,
+          "cpu_percent_estimate": 21.7,
+          "state_hash": "dc0d20d36f93c2d6"
+        },
+        {
+          "ticks": 54600000.0,
+          "instructions": 11030581.0,
+          "wall_seconds": 1.969,
+          "mticks_per_second": 27.73,
+          "mips": 5.6,
+          "cpu_percent_estimate": 21.7,
+          "state_hash": "dc0d20d36f93c2d6"
+        }
+      ]
+    }
+  ]
+}

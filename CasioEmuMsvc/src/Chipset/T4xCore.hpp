@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <iosfwd>
 #include <mutex>
 #include <string>
@@ -84,6 +85,10 @@ namespace casioemu {
 		std::string GetBacktrace() const;
 		std::vector<FunctionEvent> TakeFunctionEvents();
 		void EnableFunctionEvents(bool enabled);
+		using InstructionHook = std::function<bool(uint32_t, uint32_t, uint8_t)>;
+		using MemoryHook = std::function<bool(uint32_t, uint8_t&, bool)>;
+		using InterruptHook = std::function<bool(uint8_t)>;
+		void SetDebugHooks(InstructionHook instruction, MemoryHook memory, InterruptHook interrupt);
 		void RequestContinue(bool honor_breakpoints = true);
 		void RequestStepInto();
 		void RequestStepOver();
@@ -118,11 +123,16 @@ namespace casioemu {
 			uint8_t* value;
 			uint32_t address;
 			operator uint8_t() const {
-				if (core->tracking_memory) core->MemoryAccess(address, *value, false);
-				return *value;
+				uint8_t v = *value;
+				if (core->memory_hook) {
+					uint8_t replacement = v;
+					if (core->memory_hook(address, replacement, false)) v = replacement;
+				}
+				if (core->tracking_memory) core->MemoryAccess(address, v, false);
+				return v;
 			}
 			Cell& operator=(uint8_t v) {
-				*value = v;
+				if (!core->memory_hook || !core->memory_hook(address, v, true)) *value = v;
 				if (core->tracking_memory) core->MemoryAccess(address, v, true);
 				return *this;
 			}
@@ -148,6 +158,9 @@ namespace casioemu {
 		std::vector<MemoryBreakpoint> memory_breakpoints;
 		std::deque<MemoryBreakpointHit> memory_hits;
 		uint64_t memory_breakpoints_version = 0, display_generation = 0;
+		InstructionHook instruction_hook;
+		MemoryHook memory_hook;
+		InterruptHook interrupt_hook;
 		DebugStop debug_stop;
 		DebugStopReason run_mode = DebugStopReason::None;
 		uint16_t run_target = 0, instruction_pc = 0;

@@ -166,6 +166,8 @@ Ui.InjectionFilePath=インジェクションファイルのパス
 Ui.DisableVibration=バイブレーションを無効にする
 Ui.LowPerformanceMode=低パフォーマンスモード
 Ui.LowPerformanceTooltip=フレームレートを約25 FPSに制限してCPU使用率を下げます
+Ui.EnableJit=高速CPU (JIT)
+Ui.EnableJitTooltip=電卓のコードをネイティブコードに変換し、計算時のCPU使用率と発熱を抑えます。デバッグ中は自動的に無効になります。
 
 Rop.Input=入力
 Rop.InputSize=入力サイズ

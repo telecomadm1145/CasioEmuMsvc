@@ -373,6 +373,7 @@ app/build/
 workspace.xml
 
 build
+/build-rel/
 # Sentry Config File
 sentry.properties
 local.properties

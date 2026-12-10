@@ -24,6 +24,17 @@ namespace casioemu {
 		void Initialise();
 		void Reset();
 		void Tick();
+		uint64_t NextEventIn() const override {
+			return emulator.hardware_id == HW_TI_MATH_PRINT || (emulator.chipset.HSCLK_output & 0x20) ? 1 : NoEvent;
+		}
+		void Advance(uint64_t ticks) override { if (NextEventIn() != NoEvent) Peripheral::Advance(ticks); }
+		void SaveTimingState(std::ostream& os) override {
+			Binary::Write(os, data_WDTCON);
+			Binary::Write(os, data_WDTMOD);
+			Binary::Write(os, data_WDP);
+			Binary::Write(os, WDT_counter);
+			Binary::Write(os, overflow_count);
+		}
 		void SaveState(std::ostream& os) override {
 			if (emulator.hardware_id != HW_TI_MATH_PRINT) return;
 			Binary::Write(os, data_WDTCON);

@@ -48,6 +48,7 @@ void casioemu::Flash::Initialise() {
 				if (index <= region->emulator->chipset.rom_data.size() - 2) {
 					*((uint8_t*)&region->emulator->chipset.rom_data[index]) = flash->data_flash_data & 0xff;
 					*((uint8_t*)&region->emulator->chipset.rom_data[index + 1]) = flash->data_flash_data >> 8;
+					region->emulator->chipset.InvalidateCode();
 				}
 				flash->flashing_status = 0;
 			}

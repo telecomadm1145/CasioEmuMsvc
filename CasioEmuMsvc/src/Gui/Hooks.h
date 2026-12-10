@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "Chipset/Chipset.hpp"
 #include <functional>
 #include <string>
@@ -32,6 +32,18 @@ struct StandaloneFunctionEventArgs {
 };
 
 using EpsFunctionEventArgs = StandaloneFunctionEventArgs;
+// Shared hooks use the machine as sender. Legacy symbols remain for plugins.
+extern std::function<void(casioemu::Chipset&, InstructionEventArgs&)> on_core_instruction;
+extern std::function<void(casioemu::Chipset&, MemoryEventArgs&)> on_core_memory_read;
+extern std::function<void(casioemu::Chipset&, MemoryEventArgs&)> on_core_memory_write;
+extern std::function<void(casioemu::Chipset&, const StandaloneFunctionEventArgs&, bool)> on_core_function;
+using CoreFunctionHook = std::function<void(casioemu::Chipset&, const StandaloneFunctionEventArgs&, bool)>;
+// Optional consumers can unsubscribe without disturbing plugin hook chains.
+uint64_t SubscribeCoreFunction(CoreFunctionHook hook);
+void UnsubscribeCoreFunction(uint64_t token);
+bool HasCoreFunctionHooks();
+void RaiseCoreFunction(casioemu::Chipset& chip, const StandaloneFunctionEventArgs& args, bool call);
+extern std::function<void(casioemu::Chipset&, const casioemu::MemoryBreakpointHit&)> on_core_memory_hit;
 extern std::function<void(const StandaloneFunctionEventArgs&)> on_t4x_call_function;
 extern std::function<void(const StandaloneFunctionEventArgs&)> on_t4x_function_return;
 

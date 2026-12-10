@@ -1,4 +1,4 @@
-﻿#include "CPU.hpp"
+#include "CPU.hpp"
 
 #include "Chipset.hpp"
 #include "Emulator.hpp"
@@ -216,44 +216,49 @@ namespace casioemu {
 	}
 
 	void CPU::OP_BL() {
-#ifdef DBG
-		auto stack = this->stack.get();
-#endif
 		reg_lr = reg_pc;
 		reg_lcsr = reg_csr;
-		// if (!stack->empty() && !stack->back().lr_pushed) {}
+		debug.OnCall(uint32_t(reg_lcsr << 16 | reg_lr));
 		OP_B();
 #ifdef DBG
-		StackFrame sf{};
-		sf.er0 = reg_r[0] | (reg_r[1] << 8);
-		sf.er2 = reg_r[2] | (reg_r[3] << 8);
-		sf.sp = reg_sp;
-		sf.new_pc = reg_csr << 16 | reg_pc;
-		if (!stack->empty() && !stack->back().lr_pushed) {
-			std::cout << "[CPU][Warn] Lr get override.(BL after lr not backuped)\n";
-			stack->back().lr = 0xffffff;
-			stack->back().lr_push_address = 0;
-			stack->back().lr_pushed = true;
-			// stack->clear();
+		if (debug.StackTracking()) {
+			auto frames = stack.get();
+			StackFrame sf{};
+			sf.er0 = reg_r[0] | reg_r[1] << 8;
+			sf.er2 = reg_r[2] | reg_r[3] << 8;
+			sf.sp = reg_sp;
+			sf.new_pc = reg_csr << 16 | reg_pc;
+			if (!frames->empty() && !frames->back().lr_pushed) {
+				frames->back().lr = 0xffffff;
+				frames->back().lr_push_address = 0;
+				frames->back().lr_pushed = true;
+			}
+			frames->push_back(sf);
+			RaiseEvent(on_call_function, *this, (FunctionEventArgs{sf.new_pc, uint32_t(reg_lcsr << 16 | reg_lr)}));
+			if (HasCoreFunctionHooks()) {
+				StandaloneFunctionEventArgs args{{sf.new_pc, uint32_t(reg_lcsr << 16 | reg_lr)},
+					uint32_t(reg_r[0]) | uint32_t(reg_r[1]) << 8 | uint32_t(reg_r[2]) << 16 | uint32_t(reg_r[3]) << 24, GetBacktrace()};
+				RaiseCoreFunction(emulator.chipset, args, true);
+			}
 		}
-		stack->push_back(sf);
-		if (on_call_function)
-			on_call_function(*this, {sf.new_pc, (uint32_t)(reg_lcsr << 16 | reg_lr)});
 #endif
 	}
 
 	// * Miscellaneous Instructions
 	void CPU::OP_RT() {
+		const auto before = uint32_t(reg_csr << 16 | reg_pc);
 #ifdef DBG
-		auto stack = this->stack.get();
-		if (stack->empty()) {}
-		else {
-			if (stack->back().lr_pushed) {}
-			stack->pop_back();
+		if (debug.StackTracking()) {
+			auto frames = stack.get();
+			if (!frames->empty()) frames->pop_back();
 		}
 #endif
 		reg_csr = reg_lcsr;
 		reg_pc = reg_lr;
+		if (HasCoreFunctionHooks()) {
+			StandaloneFunctionEventArgs args{{before, uint32_t(reg_csr << 16 | reg_pc)}, 0, GetBacktrace()};
+			RaiseCoreFunction(emulator.chipset, args, false);
+		}
 	}
 
 	void CPU::OP_RTI() {

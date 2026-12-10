@@ -32,9 +32,6 @@ private:
 	int cur_col = 0;
 	int first_col = 0;
 
-	bool stepping = false;
-	bool tracing = false;
-	uint32_t trace_bp = 0;
 
 	std::atomic_bool is_loaded{false};
 	bool disasm_requested = false;
@@ -62,8 +59,8 @@ public:
 	}
 	~CodeViewer() override;
 	void SetupHooks();
+	bool NeedsBacktrace() const override { return true; }
 	void PrepareDisasm();
-	bool TryTrigBP(uint8_t seg, uint16_t offset, bool bp_mode = true);
 	void ExternalBP();
 	CodeElem LookUp(uint32_t offset, int* idx = 0);
 	void RenderCore() override;

@@ -170,6 +170,8 @@ Ui.InjectionFilePath=인젝션 경로
 Ui.DisableVibration=진동 피드백 끄기
 Ui.LowPerformanceMode=절전 모드
 Ui.LowPerformanceTooltip=CPU/배터리 사용량을 줄이기 위해 프레임 속도를 25 FPS로 제한합니다.
+Ui.EnableJit=빠른 CPU (JIT)
+Ui.EnableJitTooltip=계산기 코드를 네이티브 코드로 변환해 계산 중 CPU 사용량과 발열을 줄입니다. 디버깅 중에는 자동으로 꺼집니다.
 
 Rop.Input=페이로드 입력
 Rop.InputSize=페이로드 크기

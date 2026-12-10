@@ -21,6 +21,7 @@ namespace casioemu {
 		using Peripheral::Peripheral;
 
 		void Initialise() {
+			clock_type = CLOCK_SYSCLK;
 			reg_SIO0BUF.Setup(0xF280, 1, "Spi/SIO0BUF", this, SpiRead, SpiWrite, emulator);
 			reg_SIO0CON.Setup(0xF282, 1, "Spi/SIO0CON", this, SpiRead, SpiWrite, emulator);
 			reg_SIO0MOD.Setup(0xF284, 2, "Spi/SIO0MOD", this, SpiRead, SpiWrite, emulator);
@@ -93,6 +94,11 @@ namespace casioemu {
 			mode0 = 0x00;
 			mode1 = 0x00;
 		}
+
+		uint64_t NextEventIn() const override {
+			return control && (mode0 & 0b010) && !rx_queue.empty() ? 1 : NoEvent;
+		}
+		void Advance(uint64_t ticks) override { if (NextEventIn() != NoEvent) Peripheral::Advance(ticks); }
 
 		void Tick() {
 			if (control && (mode0 & 0b010)) { // Recv

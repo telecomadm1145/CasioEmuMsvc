@@ -86,9 +86,13 @@ namespace casioemu {
 				count = 0;
 			}
 		}
-	public:
-		AudioDriver(Emulator& emu) : Peripheral(emu) {
-			SDL_Init(SDL_INIT_AUDIO);
+		// The device is opened on the first buzzer start, not at boot: an open
+		// SDL device keeps its audio thread feeding silence to the system at
+		// 44.1 kHz, which costs power on phones even when nothing ever beeps.
+		bool powered = true;
+		void OpenDevice() {
+			if (audio_device) return;
+			SDL_InitSubSystem(SDL_INIT_AUDIO);
 
 			SDL_AudioSpec desired_spec{};
 			desired_spec.freq = 44100;
@@ -104,22 +108,36 @@ namespace casioemu {
 
 			audio_device = SDL_OpenAudioDevice(
 				NULL, 0, &desired_spec, NULL, 0);
+			if (audio_device) SDL_PauseAudioDevice(audio_device, powered ? 0 : 1);
+		}
+		static uint8_t ReadControl(MMURegion* region, size_t) {
+			return static_cast<AudioDriver*>(region->userdata)->control & 0x1;
+		}
+		static void WriteControl(MMURegion* region, size_t, uint8_t data) {
+			auto* self = static_cast<AudioDriver*>(region->userdata);
+			self->control = data & 0x1;
+			if (self->control) self->OpenDevice();
+		}
+		void SetPowered(bool on) {
+			powered = on;
+			if (audio_device) SDL_PauseAudioDevice(audio_device, on ? 0 : 1);
+		}
+	public:
+		AudioDriver(Emulator& emu) : Peripheral(emu) {
 			block_bit = 4;
-			MD0CON.Setup(0xF2C0, 1, "Buzzer/MD0CON", &control, MMURegion::DefaultRead<uint8_t, 0x1>, MMURegion::DefaultWrite<uint8_t, 0x1>, emulator);
+			MD0CON.Setup(0xF2C0, 1, "Buzzer/MD0CON", this, ReadControl, WriteControl, emulator);
 			MD0TMP.Setup(0xF2C1, 1, "Buzzer/MD0TMP", &tempo, MMURegion::DefaultRead<uint8_t, 0x3>, MMURegion::DefaultWrite<uint8_t, 0x3>, emulator);
 			MD0TL.Setup(0xF2C2, 2, "Buzzer/MD0TL", &length, MMURegion::DefaultRead<uint16_t, 0xF07>, MMURegion::DefaultWrite<uint16_t, 0xF07>, emulator);
 		}
 		SDL_AudioDeviceID audio_device{};
-		void Initialise() override {
-			SDL_PauseAudioDevice(audio_device, 0);
-		}
+		void Initialise() override { SetPowered(true); }
 		void Tick() override {
 		}
-		void Uninitialise() override {
-			SDL_PauseAudioDevice(audio_device, 1);
-		}
+		void Uninitialise() override { SetPowered(false); }
+		void PowerOn() override { SetPowered(true); }
+		void PowerOff() override { SetPowered(false); }
 		~AudioDriver() {
-			SDL_CloseAudioDevice(audio_device);
+			if (audio_device) SDL_CloseAudioDevice(audio_device);
 		}
 	};
 	Peripheral* CreateBuzzerDriver(Emulator& emu) {

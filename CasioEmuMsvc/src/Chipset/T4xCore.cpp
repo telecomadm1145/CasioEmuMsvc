@@ -310,6 +310,7 @@ namespace casioemu {
 		const bool enabled[6] = {bool(r[10] & 2), state.timer_enabled[0], state.timer_enabled[1], true, true, true};
 		for (unsigned i = 0; i < 6; ++i)
 			if ((state.pending & (1 << i)) && enabled[i]) {
+				if (interrupt_hook && interrupt_hook(uint8_t(i))) continue;
 				PushPc();
 				uint16_t lr = state.pc;
 				state.pc = rom[i + 1] & 4095;

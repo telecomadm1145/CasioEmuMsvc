@@ -18,5 +18,9 @@ namespace casioemu {
 		/// Bind and drive buttons through SDL keycode semantics for headless web input.
 		virtual void BindKeycode(int keycode, uint8_t code) = 0;
 		virtual void HandleKeycode(int keycode, bool pressed) = 0;
+		/// When disabled, releases take effect immediately instead of being held for the
+		/// model's minimum press time in wall-clock milliseconds. Headless tools disable
+		/// it and time key presses in emulated ticks so runs are reproducible.
+		virtual void SetMinimumPressFilter(bool enabled) = 0;
 	};
 } // namespace casioemu

@@ -339,7 +339,35 @@ namespace casioemu {
 		return opcode;
 	}
 
+	size_t CPU::OpcodeSourceCount() {
+		return sizeof(opcode_sources) / sizeof(opcode_sources[0]);
+	}
+
 	void CPU::Next() {
+		if (!cpu_run_stat) return;
+		if (debug.NeedsBoundaryChecks() && !debug.BeforeInstruction()) return;
+		try {
+			if (interpreter == Interpreter::Reference) NextReference();
+			else NextPredecoded();
+		}
+		catch (...) { debug.EndInstruction(); throw; }
+	}
+
+	void CPU::CompleteInstruction(uint32_t pc_before) {
+		debug.EndInstruction();
+		bool should_break = false;
+		if (on_instruction || on_core_instruction) {
+			InstructionEventArgs args{pc_before, uint32_t(reg_csr << 16 | reg_pc)};
+			args.stack_pointer = uint8_t(reg_sp.raw);
+			RaiseEvent(on_instruction, *this, args);
+			RaiseEvent(on_core_instruction, emulator.chipset, args);
+			should_break = args.should_break;
+		}
+		debug.AfterInstruction(should_break);
+		reg_dsr = 0;
+	}
+
+	void CPU::NextReference() {
 		if (!cpu_run_stat)
 			return;
 
@@ -404,14 +432,7 @@ namespace casioemu {
 				break;
 		}
 
-		InstructionEventArgs iea{};
-		iea.pc_before = pc_before;
-		iea.pc_after = reg_csr << 16 | reg_pc;
-		RaiseEvent(on_instruction, *this, iea);
-		if (iea.should_break) {
-			emulator.SetPaused(true);
-		}
-		reg_dsr = 0;
+		CompleteInstruction(pc_before);
 	}
 
 	void CPU::SetMemoryModel(MemoryModel _memory_model) {
@@ -423,6 +444,7 @@ namespace casioemu {
 	}
 
 	void CPU::Reset() {
+		debug.Reset();
 		reg_sp = emulator.chipset.mmu.ReadCode(0);
 		reg_dsr = 0;
 		reg_psw = 0;

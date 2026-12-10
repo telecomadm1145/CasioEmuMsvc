@@ -72,6 +72,7 @@ public:
 		bring_to_front_requested = true;
 	}
 	virtual void RenderCore() = 0;
+	virtual bool NeedsBacktrace() const { return false; }
 	// Optional: navigate the window to a specific memory address. No-op by default.
 	virtual void GotoMemoryAddress(uint32_t /*addr*/) {}
 	virtual ~UIWindow() {}

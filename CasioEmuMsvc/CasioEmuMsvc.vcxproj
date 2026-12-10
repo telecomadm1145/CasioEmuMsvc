@@ -449,6 +449,12 @@
     <ClCompile Include="src\casioemu.cpp" />
     <ClCompile Include="src\Chipset\Chipset.cpp" />
     <ClCompile Include="src\Chipset\CPU.cpp" />
+    <ClCompile Include="src\Chipset\CPUInterpreter.cpp" />
+    <ClCompile Include="src\Chipset\CPUState.cpp" />
+    <ClCompile Include="src\Chipset\U8Decoder.cpp" />
+    <ClCompile Include="src\Chipset\U8Debug.cpp" />
+    <ClCompile Include="src\Chipset\U8Scheduler.cpp" />
+    <ClCompile Include="src\Chipset\CpuCoreAdapters.cpp" />
     <ClCompile Include="src\Chipset\CPUArithmetic.cpp" />
     <ClCompile Include="src\Chipset\CPUControl.cpp" />
     <ClCompile Include="src\Chipset\CPULoadStore.cpp" />
@@ -559,6 +565,10 @@
     <ClInclude Include="src\Binary.h" />
     <ClInclude Include="src\Chipset\Chipset.hpp" />
     <ClInclude Include="src\Chipset\CPU.hpp" />
+    <ClInclude Include="src\Chipset\U8Decoder.hpp" />
+    <ClInclude Include="src\Chipset\U8Debug.hpp" />
+    <ClInclude Include="src\Chipset\U8State.hpp" />
+    <ClInclude Include="src\Chipset\ICpuCore.hpp" />
     <ClInclude Include="src\Chipset\InterruptSource.hpp" />
     <ClInclude Include="src\Chipset\MMU.hpp" />
     <ClInclude Include="src\Chipset\MMURegion.hpp" />

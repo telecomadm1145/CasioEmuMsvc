@@ -187,6 +187,7 @@ class PluginApi_Impl : public PluginApi {
 				return;
 			}
 			m_emu->chipset.rom_data[addr] = dat;
+			m_emu->chipset.InvalidateCode();
 		}
 	} mmu_impl;
 	class ICPU_Impl : public ICPU {
@@ -508,6 +509,7 @@ class PluginApi_Impl : public PluginApi {
 			const auto romSize = m_emu->chipset.rom_data.size();
 			for (size_t i = 0; i < data.size() && address + i < romSize; ++i)
 				m_emu->chipset.rom_data[address + i] = data[i];
+			m_emu->chipset.InvalidateCode();
 		}
 
 		std::vector<DebugDisassemblyLine> GetDisassembly(uint32_t address, size_t count) override {

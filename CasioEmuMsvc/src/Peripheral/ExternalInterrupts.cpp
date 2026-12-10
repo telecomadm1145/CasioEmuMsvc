@@ -41,6 +41,15 @@ namespace casioemu
         }
     }
 
+    uint64_t ExternalInterrupts::NextEventIn() const {
+        for (int index = 0; index < 3; ++index) {
+            const auto mode = (emulator.chipset.data_EXICON >> (2 * index + 2)) & 3;
+            if ((mode == 2 && emulator.chipset.Port0Inputlevel[index]) ||
+                (mode == 3 && !emulator.chipset.Port0Inputlevel[index])) return 1;
+        }
+        return NoEvent;
+    }
+
     void ExternalInterrupts::Tick() {
         for(int index = 0; index < 3; index++) {
             switch ((emulator.chipset.data_EXICON >> (2 * index + 2)) & 0x03)

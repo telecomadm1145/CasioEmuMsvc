@@ -4,6 +4,8 @@
 #include <SDL.h>
 #include <any>
 #include <iosfwd>
+#include <cstdint>
+#include <limits>
 
 namespace casioemu {
 	class Emulator;
@@ -25,7 +27,8 @@ namespace casioemu {
 		bool enabled = false;
 
 	public:
-		int clock_type = CLOCK_SYSCLK;
+		// Peripherals with a Tick implementation select their clock explicitly.
+		int clock_type = CLOCK_STOPPED;
 		int block_bit = -1;
 		Peripheral(Emulator& emulator) : emulator(emulator) {}
 		virtual void Initialise() {}
@@ -40,5 +43,24 @@ namespace casioemu {
 		virtual void SaveState(std::ostream&) {}
 		virtual void LoadState(std::istream&) {}
 		virtual ~Peripheral() {}
+
+		static constexpr uint64_t NoEvent = std::numeric_limits<uint64_t>::max();
+		// Number of calls in this peripheral's clock domain until observable work.
+		// One is conservative for implementations without an event model. A quiet
+		// advance is strictly shorter than this deadline; event ticks retain the
+		// original global peripheral/interrupt/CPU ordering.
+		virtual uint64_t NextEventIn() const { return 1; }
+		virtual void Advance(uint64_t ticks) { while (ticks--) Tick(); }
+		// Chipset bookkeeping inside a CPU batch: chipset ticks this peripheral
+		// has been advanced beyond the rest of the machine by bus accesses to
+		// its own registers (see MMURegion::sync_owner). Zero outside batches.
+		uint64_t batch_lead = 0;
+		// Internal differential-check payload, separate from the save-file format.
+		virtual void SaveTimingState(std::ostream&) {}
+		// Block power gating (BLKCON, display power). Unlike Uninitialise(), which
+		// tears a peripheral down at shutdown, a powered-off peripheral keeps its
+		// MMU regions installed at their startup addresses; it disables them.
+		virtual void PowerOn() {}
+		virtual void PowerOff() {}
 	};
 } // namespace casioemu

@@ -1,8 +1,6 @@
 #include "MemBreakPoint.hpp"
 #include "Chipset/CPU.hpp"
 #include "Chipset/Chipset.hpp"
-#include "Chipset/ePSCpu.h"
-#include "Chipset/T4xCore.hpp"
 #include "Emulator.hpp"
 #include "Gui/Hooks.h"
 #include "Ui.hpp"
@@ -80,7 +78,7 @@ void Breakpoints::DrawContent() {
 					SyncCoreBreakpoints();
 					ImGui::CloseCurrentPopup();
 				}
-				if (m_emu && (m_emu->chipset.epscpu || m_emu->chipset.t4x)) {
+				if (m_emu) {
 					bool configuration_changed = false;
 					configuration_changed |= ImGui::Checkbox("Enabled", &data.enabled);
 					configuration_changed |= ImGui::Checkbox("Compare data", &data.compareData);
@@ -143,8 +141,7 @@ void Breakpoints::DrawFindContent() {
 		ImGui::TableHeadersRow();
 		int i = 0;
 		if (m_emu && (m_emu->chipset.epscpu || m_emu->chipset.t4x)) {
-			auto hits = m_emu->chipset.t4x ? m_emu->chipset.t4x->MemoryBreakpointHits(break_point_hash[target_addr].addr, write != 0) :
-				m_emu->chipset.epscpu->MemoryBreakpointHits(break_point_hash[target_addr].addr, write != 0);
+			auto hits = m_emu->chipset.Core().Debug().MemoryBreakpointHits(break_point_hash[target_addr].addr, write != 0);
 			for (const auto& hit : hits) {
 				ImGui::TableNextRow();
 				ImGui::TableSetColumnIndex(0);
@@ -173,19 +170,16 @@ void Breakpoints::DrawFindContent() {
 
 
 void Breakpoints::SetupHooks() {
-	SetupHook(on_memory_read, [&](casioemu::MMU& sender, MemoryEventArgs& mea) {
-		TryTrigBp(mea.offset, false);
+	// Only matching CPU watchpoints notify the GUI; no per-access UI scan.
+	SetupHook(on_core_memory_hit, [this](casioemu::Chipset& chip, const casioemu::MemoryBreakpointHit& hit) {
+		std::lock_guard lock(breakpoints_mutex);
+		for (auto& bp : break_point_hash) if (bp.addr == hit.address && bp.enableWrite == hit.write && !bp.breakWhenHit)
+			bp.records[hit.program_counter] = Record{chip.cpu.GetBacktrace(),
+				uint32_t(chip.cpu.reg_lcsr << 16 | chip.cpu.reg_lr), CaptureRegisters(chip.cpu)};
 	});
-	SetupHook(on_memory_write, [&](casioemu::MMU& sender, MemoryEventArgs& mea) {
-		TryTrigBp(mea.offset, true);
-	});
-	SetupHook(on_instruction, [&](casioemu::CPU& sender, InstructionEventArgs& iea) {
-		if (RegisterBreakpointTriggered(sender.reg_sp.raw))
-			SetDebugbreak();
-	});
-	SetupHook(on_eps_instruction, [&](InstructionEventArgs& iea) {
-		if (RegisterBreakpointTriggered(iea.stack_pointer))
-			iea.should_break = true;
+	// EPS retains its native STKPTR hook. U8 SP conditions run in U8Debug.
+	SetupHook(on_eps_instruction, [this](InstructionEventArgs& iea) {
+		if (RegisterBreakpointTriggered(iea.stack_pointer)) iea.should_break = true;
 	});
 	membp_cv = this;
 }
@@ -218,29 +212,15 @@ void Breakpoints::UpdateRegisterBreakpointConfig() {
 		(static_cast<uint64_t>(static_cast<uint8_t>(reg_compare_mode)) << 32) |
 		static_cast<uint32_t>(target_sp);
 	register_breakpoint_config.store(config, std::memory_order_release);
-}
-
-void Breakpoints::TryTrigBp(uint32_t addr, bool write) {
-	std::lock_guard lock(breakpoints_mutex);
-	for (auto& bp : break_point_hash) {
-		if (bp.addr != addr || bp.enableWrite != write)
-			continue;
-		if (bp.breakWhenHit) {
-			SetDebugbreak();
-		}
-		else {
-			bp.records[(m_emu->chipset.cpu.reg_csr << 16) | m_emu->chipset.cpu.reg_pc] =
-				Record{m_emu->chipset.cpu.GetBacktrace(),
-					(unsigned int)(m_emu->chipset.cpu.reg_lcsr << 16) | m_emu->chipset.cpu.reg_lr,
-					CaptureRegisters(m_emu->chipset.cpu)};
-		}
-	}
+	if (m_emu && !m_emu->chipset.epscpu && !m_emu->chipset.t4x)
+		m_emu->chipset.Core().Debug().ConfigureStackBreakpoint(break_on_sp ? uint8_t(reg_compare_mode) : 0, uint32_t(target_sp));
 }
 
 void Breakpoints::RenderCore() {
+	const std::lock_guard execution_lock(m_emu->access_mx);
 	std::lock_guard lock(breakpoints_mutex);
-	if (m_emu && (m_emu->chipset.epscpu || m_emu->chipset.t4x)) {
-		const uint64_t version = m_emu->chipset.t4x ? m_emu->chipset.t4x->MemoryBreakpointsVersion() : m_emu->chipset.epscpu->MemoryBreakpointsVersion();
+	if (m_emu) {
+		const uint64_t version = m_emu->chipset.Core().Debug().MemoryBreakpointsVersion();
 		if (version != last_core_breakpoint_version) {
 			RefreshCoreBreakpoints();
 			last_core_breakpoint_version = version;
@@ -300,14 +280,14 @@ void Breakpoints::RenderCore() {
 }
 
 void Breakpoints::RefreshCoreBreakpoints() {
-	if (!m_emu || (!m_emu->chipset.epscpu && !m_emu->chipset.t4x))
+	if (!m_emu)
 		return;
 	/* Track the selected breakpoint by (address, write) instead of by index so
 	 * a core reorder or length change cannot silently retarget the checkbox. */
 	bool have_selected = target_addr >= 0 && static_cast<size_t>(target_addr) < break_point_hash.size();
 	const uint32_t selected_addr = have_selected ? break_point_hash[target_addr].addr : 0;
 	const bool selected_write = have_selected ? break_point_hash[target_addr].enableWrite : false;
-	const auto core_breakpoints = m_emu->chipset.t4x ? m_emu->chipset.t4x->MemoryBreakpoints() : m_emu->chipset.epscpu->MemoryBreakpoints();
+	const auto core_breakpoints = m_emu->chipset.Core().Debug().MemoryBreakpoints();
 	std::vector<MemBPData_t> refreshed;
 	refreshed.reserve(core_breakpoints.size());
 	for (const auto& item : core_breakpoints) {
@@ -320,6 +300,10 @@ void Breakpoints::RefreshCoreBreakpoints() {
 			.mask = item.mask,
 			.skipCount = item.skip_count,
 			.addr = item.address});
+	}
+	for (auto& bp : refreshed) {
+		const auto old = std::find_if(break_point_hash.begin(), break_point_hash.end(), [&](const auto& p) { return p.addr == bp.addr && p.enableWrite == bp.enableWrite; });
+		if (old != break_point_hash.end()) bp.records = std::move(old->records);
 	}
 	break_point_hash = std::move(refreshed);
 	if (have_selected) {
@@ -342,6 +326,7 @@ void Breakpoints::ExternalAddBp(uint32_t addr, bool write) {
 
 void Breakpoints::ExternalAddBp(uint32_t addr, bool write, bool breakWhenHit,
 	bool enabled, bool compareData, uint8_t data, uint8_t mask, uint64_t skipCount) {
+	const std::lock_guard execution_lock(m_emu->access_mx);
 	std::lock_guard lock(breakpoints_mutex);
 	break_point_hash.push_back({.enableWrite = write, .breakWhenHit = breakWhenHit,
 		.enabled = enabled, .compareData = compareData, .data = data, .mask = mask,
@@ -352,6 +337,7 @@ void Breakpoints::ExternalAddBp(uint32_t addr, bool write, bool breakWhenHit,
 }
 
 bool Breakpoints::ExternalRemoveBp(uint32_t addr, bool write) {
+	const std::lock_guard execution_lock(m_emu->access_mx);
 	std::lock_guard lock(breakpoints_mutex);
 	auto it = std::find_if(break_point_hash.begin(), break_point_hash.end(), [&](const MemBPData_t& bp) {
 		return bp.addr == addr && bp.enableWrite == write;
@@ -369,6 +355,7 @@ bool Breakpoints::ExternalRemoveBp(uint32_t addr, bool write) {
 }
 
 void Breakpoints::ExternalClearBps() {
+	const std::lock_guard execution_lock(m_emu->access_mx);
 	std::lock_guard lock(breakpoints_mutex);
 	break_point_hash.clear();
 	target_addr = -1;
@@ -377,41 +364,34 @@ void Breakpoints::ExternalClearBps() {
 }
 
 void Breakpoints::SyncCoreBreakpoints() {
-	if (!m_emu || (!m_emu->chipset.epscpu && !m_emu->chipset.t4x))
-		return;
-	auto sync = [&](auto* core) {
-	const auto core_breakpoints = core->MemoryBreakpoints();
+	if (!m_emu) return;
+	auto& core = m_emu->chipset.Core().Debug();
+	const auto previous = core.MemoryBreakpoints();
 	for (const auto& item : break_point_hash) {
-		casioemu::Eps6800MemoryBreakpoint breakpoint{};
-		breakpoint.address = item.addr;
-		breakpoint.write = item.enableWrite;
-		breakpoint.enabled = item.enabled;
-		breakpoint.break_when_hit = item.breakWhenHit;
-		breakpoint.compare_data = item.compareData;
-		breakpoint.data = item.data;
-		breakpoint.mask = item.mask;
-		breakpoint.skip_count = item.skipCount;
-		core->AddMemoryBreakpoint(breakpoint);
+		casioemu::MemoryBreakpoint bp{};
+		bp.address = item.addr; bp.write = item.enableWrite;
+		bp.enabled = item.enabled; bp.break_when_hit = item.breakWhenHit;
+		bp.compare_data = item.compareData; bp.data = item.data; bp.mask = item.mask;
+		bp.skip_count = item.skipCount;
+		core.AddMemoryBreakpoint(bp);
 	}
-	/* Reconcile removals without clearing the whole core list, so retained
-	 * breakpoints keep their hit_count and skip-pending state. */
-	for (const auto& core_bp : core_breakpoints) {
-		const auto it = std::find_if(break_point_hash.begin(), break_point_hash.end(), [&](const MemBPData_t& bp) {
-			return bp.addr == core_bp.address && bp.enableWrite == core_bp.write;
+	// Reconcile removals without discarding retained hit counts.
+	for (const auto& bp : previous) {
+		const auto it = std::find_if(break_point_hash.begin(), break_point_hash.end(), [&](const auto& item) {
+			return item.addr == bp.address && item.enableWrite == bp.write;
 		});
-		if (it == break_point_hash.end())
-			core->RemoveMemoryBreakpoint(core_bp.address, core_bp.write);
+		if (it == break_point_hash.end()) core.RemoveMemoryBreakpoint(bp.address, bp.write);
 	}
-	};
-	if (m_emu->chipset.t4x) sync(m_emu->chipset.t4x); else sync(m_emu->chipset.epscpu);
 }
 
 std::vector<MemBPData_t> Breakpoints::ExternalListBps() const {
+	const std::lock_guard execution_lock(m_emu->access_mx);
 	std::lock_guard lock(breakpoints_mutex);
 	return break_point_hash;
 }
 
 std::vector<std::pair<uint32_t, Record>> Breakpoints::ExternalListHits(uint32_t addr, bool write) const {
+	const std::lock_guard execution_lock(m_emu->access_mx);
 	std::lock_guard lock(breakpoints_mutex);
 	std::vector<std::pair<uint32_t, Record>> result;
 	auto it = std::find_if(break_point_hash.begin(), break_point_hash.end(), [&](const MemBPData_t& bp) {

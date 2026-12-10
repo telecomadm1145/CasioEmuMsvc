@@ -170,6 +170,8 @@ Ui.InjectionFilePath=Injection Path
 Ui.DisableVibration=Haptic Feedback Off
 Ui.LowPerformanceMode=Power Saving Mode
 Ui.LowPerformanceTooltip=Caps frame rate at 25 FPS to reduce CPU/Battery usage
+Ui.EnableJit=Fast CPU (JIT)
+Ui.EnableJitTooltip=Compiles calculator code to native code: lower CPU use and less heat during calculations. Turned off automatically while debugging.
 
 Rop.Input=Payload Input
 Rop.InputSize=Payload Size

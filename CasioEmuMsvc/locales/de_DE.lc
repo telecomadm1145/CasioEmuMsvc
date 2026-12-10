@@ -170,6 +170,8 @@ Ui.InjectionFilePath=Injektionspfad
 Ui.DisableVibration=Vibrations-Feedback aus
 Ui.LowPerformanceMode=Energiesparmodus
 Ui.LowPerformanceTooltip=Begrenzt die Bildrate auf 25 FPS, um CPU/Akkunutzung zu reduzieren
+Ui.EnableJit=Schnelle CPU (JIT)
+Ui.EnableJitTooltip=Übersetzt den Rechnercode in nativen Code: weniger CPU-Last und Wärme bei Berechnungen. Beim Debuggen automatisch aus.
 
 Rop.Input=Payload-Eingabe
 Rop.InputSize=Payload-Größe

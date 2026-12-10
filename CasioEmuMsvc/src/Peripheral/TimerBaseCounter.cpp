@@ -26,6 +26,11 @@ namespace casioemu {
 		void Reset();
 		void Tick();
 		void ResetLSCLK();
+		void SaveTimingState(std::ostream& os) override {
+			Binary::Write(os, LTBRCounter);
+			Binary::Write(os, current_output);
+			Binary::Write(os, LTBR_reset_tick);
+		}
 	};
 	void TimerBaseCounter::Initialise() {
 		clock_type = CLOCK_LSCLK;

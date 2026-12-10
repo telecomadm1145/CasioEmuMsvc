@@ -208,41 +208,7 @@ static bool Eps6800BranchTarget(casioemu::ePSCPU& cpu, uint32_t pc, uint16_t opc
 	}
 }
 
-void CodeViewer::SetupHooks() {
-	SetupHook(on_instruction,
-		[&](casioemu::CPU& cup, InstructionEventArgs& iea) {
-			pc_cache = iea.pc_after;
-			if (stepping) {
-				iea.should_break = true;
-				JumpTo(pc_cache);
-				stepping = false;
-			}
-			else if (trace_bp && trace_bp == pc_cache) {
-				iea.should_break = true;
-				JumpTo(pc_cache);
-				trace_bp = 0;
-			}
-			else if (tracing) { // detect only 01 fx pattern
-				auto ins = m_emu->chipset.mmu.ReadCode(iea.pc_before);
-				if ((ins & 0xf0ff) == 0xf001) // this is a BL command, we do not consider ill format like dsr:BL xxx
-				{
-					trace_bp = (iea.pc_before + 4);
-				}
-				else {
-					iea.should_break = true;
-					JumpTo(pc_cache);
-				}
-				tracing = false;
-			}
-			else if (TryTrigBP(cup.reg_csr, cup.reg_pc)) {
-				iea.should_break = true;
-			}
-			else if (TryTrigBP(cup.reg_csr, cup.reg_pc, false)) {
-				iea.should_break = true;
-			}
-		});
-	cv_a = this;
-}
+void CodeViewer::SetupHooks() { cv_a = this; }
 void SetDebugbreak(void) {
 	if (cv_a) {
 		cv_a->ExternalBP();
@@ -466,30 +432,6 @@ void CodeViewer::PrepareDisasm() {
 	disasm_thread = std::thread(build_disasm);
 }
 
-bool CodeViewer::TryTrigBP(uint8_t seg, uint16_t offset, bool bp_mode) {
-	for (auto it = break_points.begin(); it != break_points.end(); it++) {
-		if (it->second == 1) {
-			// TODO: We ignore a second trigger
-			CodeElem e = codes[it->first];
-			if (e.offset == pc_cache) {
-				break_points[it->first] = 2;
-				cur_col = it->first;
-				need_roll = true;
-				return true;
-			}
-		}
-	}
-	if (!bp_mode && (debug_flags & DEBUG_STEP || debug_flags & DEBUG_RET_TRACE)) {
-		int idx = 0;
-		LookUp(pc_cache, &idx);
-		break_points[idx] = 2;
-		cur_col = idx;
-		need_roll = true;
-		return true;
-	}
-	return false;
-}
-
 void CodeViewer::ExternalBP() {
 	BringToFront();
 	JumpTo(pc_cache);
@@ -523,10 +465,11 @@ void CodeViewer::DrawContent() {
 							if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(0)) {
 								RemoveBreakpoint(e.offset);
 							}
-							if (m_emu->chipset.epscpu || m_emu->chipset.t4x) {
+							if (m_emu->chipset.Core().Debug().HasExecutionControl()) {
+								const std::lock_guard lock(m_emu->access_mx);
 								const std::string popup_id = "##eps_exec_bp_" + std::to_string(line_i);
 								if (ImGui::BeginPopupContextItem(popup_id.c_str())) {
-									auto details = m_emu->chipset.t4x ? m_emu->chipset.t4x->ExecutionBreakpointDetails() : m_emu->chipset.epscpu->ExecutionBreakpointDetails();
+									auto details = m_emu->chipset.Core().Debug().ExecutionBreakpoints();
 									auto detail = std::find_if(details.begin(), details.end(), [&](const auto& item) {
 										return item.address == e.offset;
 									});
@@ -539,8 +482,7 @@ void CodeViewer::DrawContent() {
 										}
 										ImGui::Text("Hit count: %llu", static_cast<unsigned long long>(detail->hit_count));
 										if (changed) {
-											if (m_emu->chipset.t4x) m_emu->chipset.t4x->ConfigureExecutionBreakpoint(*detail);
-											else m_emu->chipset.epscpu->ConfigureExecutionBreakpoint(*detail);
+											m_emu->chipset.Core().Debug().ConfigureExecutionBreakpoint(*detail);
 										}
 									}
 									ImGui::EndPopup();
@@ -962,23 +904,18 @@ void CodeViewer::RenderCore() {
 		ImGui::Text("%c %s", spinner[idx], "CodeViewer.Loading"_lc);
 		return;
 	}
-	if (auto* core = m_emu->chipset.t4x) {
-		// Keep the GUI mirror on this thread, including changes made while loading.
+	{
+		const std::lock_guard lock(m_emu->access_mx);
+		auto& debug = m_emu->chipset.Core().Debug();
 		break_points.clear();
-		for (const auto address : core->ExecutionBreakpoints()) {
-			auto it = std::lower_bound(codes.begin(), codes.end(), address,
-				[](const CodeElem& line, uint32_t value) { return line.offset < value; });
-			if (it != codes.end() && it->offset == address)
-				break_points[static_cast<int>(it - codes.begin())] = 1;
+		for (const auto& bp : debug.ExecutionBreakpoints()) {
+			auto it = std::find_if(codes.begin(), codes.end(), [&](const auto& line) { return !line.is_label && line.offset == bp.address; });
+			if (it != codes.end()) break_points[int(it - codes.begin())] = 1;
 		}
-		const auto pc = core->ProgramCounter();
+		const auto pc = debug.ProgramCounter();
 		const bool paused = m_emu->GetPaused();
 		if (paused && (!core_was_paused || pc_cache != pc)) JumpTo(pc);
-		pc_cache = pc;
-		core_was_paused = paused;
-	}
-	else if (m_emu->chipset.epscpu) {
-		pc_cache = m_emu->chipset.epscpu->ProgramCounter();
+		pc_cache = pc; core_was_paused = paused;
 	}
 	ImVec2 sz;
 	h *= 10;
@@ -1027,10 +964,8 @@ void CodeViewer::RenderCore() {
 				RequestContinue();
 			}
 			else {
-				trace_bp = 0;
-				stepping = false;
-				if (m_emu->chipset.epscpu)
-					m_emu->chipset.epscpu->CancelDebugRun();
+				const std::lock_guard lock(m_emu->access_mx);
+				m_emu->chipset.Core().Debug().Request(casioemu::DebugCommand::Cancel);
 				m_emu->SetPaused(true);
 				JumpTo(pc_cache);
 			}
@@ -1134,7 +1069,7 @@ void CodeViewer::RenderCore() {
 			RequestContinue();
 		}
 		ImGui::SameLine();
-		if (m_emu->chipset.epscpu || m_emu->chipset.t4x) {
+		if (m_emu->chipset.Core().Debug().HasExecutionControl()) {
 			if (ImGui::Button("Free Run"))
 				RequestContinue(false);
 			ImGui::SameLine();
@@ -1147,11 +1082,8 @@ void CodeViewer::RenderCore() {
 	}
 	else {
 		if (UIHelpers::ButtonWithShortcut("CodeViewer.Pause"_lc, "F5")) {
-			trace_bp = false;
-			stepping = false;
-			if (m_emu->chipset.epscpu)
-				m_emu->chipset.epscpu->CancelDebugRun();
-			if (m_emu->chipset.t4x) m_emu->chipset.t4x->CancelDebugRun();
+			const std::lock_guard lock(m_emu->access_mx);
+			m_emu->chipset.Core().Debug().Request(casioemu::DebugCommand::Cancel);
 			m_emu->SetPaused(true);
 			JumpTo(pc_cache);
 		}
@@ -1169,143 +1101,47 @@ void CodeViewer::RenderCore() {
 }
 
 void CodeViewer::RequestStep() {
-	if (auto* core = m_emu->chipset.t4x) {
-		m_emu->SetPaused(true);
-		core->RequestStepInto();
-		m_emu->chipset.StepTiMultiView();
-		JumpTo(core->ProgramCounter());
-		return;
-	}
-	if (m_emu->chipset.epscpu) {
-		m_emu->chipset.epscpu->RequestStepInto();
-		m_emu->SetPaused(false);
-		return;
-	}
-	stepping = true;
-	m_emu->SetPaused(false);
+	const std::lock_guard lock(m_emu->access_mx);
+	if (m_emu->chipset.Core().Debug().Request(casioemu::DebugCommand::StepInto)) m_emu->SetPaused(false);
 }
-
 void CodeViewer::RequestTrace() {
-	if (auto* core = m_emu->chipset.t4x) {
-		core->RequestStepOver(); m_emu->SetPaused(false); return;
-	}
-	if (m_emu->chipset.epscpu) {
-		m_emu->chipset.epscpu->RequestStepOver();
-		m_emu->SetPaused(false);
-		return;
-	}
-	tracing = true;
-	m_emu->SetPaused(false);
+	const std::lock_guard lock(m_emu->access_mx);
+	if (m_emu->chipset.Core().Debug().Request(casioemu::DebugCommand::StepOver)) m_emu->SetPaused(false);
 }
-
 bool CodeViewer::RequestStepOut() {
-	if (auto* core = m_emu->chipset.t4x) {
-		if (!core->RequestStepOut()) return false;
-		m_emu->SetPaused(false); return true;
-	}
-	if (m_emu->chipset.epscpu) {
-		if (!m_emu->chipset.epscpu->RequestStepOut())
-			return false;
-		m_emu->SetPaused(false);
-		return true;
-	}
-	auto stk = m_emu->chipset.cpu.stack.get();
-	if (stk->empty() || stk->back().is_jump)
-		return false;
-	trace_bp = stk->back().lr_pushed
-		? stk->back().lr
-		: (uint32_t)(m_emu->chipset.cpu.reg_lcsr << 16) | m_emu->chipset.cpu.reg_lr;
-	m_emu->SetPaused(false);
-	return true;
+	const std::lock_guard lock(m_emu->access_mx);
+	if (!m_emu->chipset.Core().Debug().Request(casioemu::DebugCommand::StepOut)) return false;
+	m_emu->SetPaused(false); return true;
 }
-
 void CodeViewer::RequestContinue(bool honor_breakpoints) {
-	if (m_emu->chipset.t4x) m_emu->chipset.t4x->RequestContinue(honor_breakpoints);
-	if (m_emu->chipset.epscpu)
-		m_emu->chipset.epscpu->RequestContinue(honor_breakpoints);
+	const std::lock_guard lock(m_emu->access_mx);
+	m_emu->chipset.Core().Debug().Continue(honor_breakpoints);
 	m_emu->SetPaused(false);
 }
-
-void CodeViewer::RequestRunTo(uint32_t word_address) {
-	if (m_emu->chipset.t4x && word_address < 65536) {
-		m_emu->chipset.t4x->RequestRunToAddress(uint16_t(word_address)); m_emu->SetPaused(false);
-	}
-	if (m_emu->chipset.epscpu) {
-		m_emu->chipset.epscpu->RequestRunToAddress(word_address);
-		m_emu->SetPaused(false);
-	}
+void CodeViewer::RequestRunTo(uint32_t address) {
+	const std::lock_guard lock(m_emu->access_mx);
+	if (m_emu->chipset.Core().Debug().Request(casioemu::DebugCommand::RunToAddress, address)) m_emu->SetPaused(false);
 }
-
 void CodeViewer::AddBreakpoint(uint32_t address) {
-	if (auto* core = m_emu->chipset.t4x) {
-		core->AddExecutionBreakpoint(address);
-		return;
-	}
-	if (!is_loaded.load(std::memory_order_acquire))
-		return;
-	if (m_emu->chipset.epscpu) {
-		auto it = std::find_if(codes.begin(), codes.end(), [address](const CodeElem& line) {
-			return !line.is_label && line.offset == address;
-		});
-		if (it == codes.end())
-			return;
-		break_points[static_cast<int>(it - codes.begin())] = 1;
-		m_emu->chipset.epscpu->AddExecutionBreakpoint(address);
-	}
-	else {
-		int idx = 0;
-		LookUp(address, &idx);
-		break_points[idx] = 1;
-	}
+	const std::lock_guard lock(m_emu->access_mx);
+	m_emu->chipset.Core().Debug().ConfigureExecutionBreakpoint({address});
 }
-
 void CodeViewer::RemoveBreakpoint(uint32_t address) {
-	if (auto* core = m_emu->chipset.t4x) {
-		core->RemoveExecutionBreakpoint(address);
-		return;
-	}
-	if (!is_loaded.load(std::memory_order_acquire))
-		return;
-	if (m_emu->chipset.epscpu) {
-		auto it = std::find_if(codes.begin(), codes.end(), [address](const CodeElem& line) {
-			return !line.is_label && line.offset == address;
-		});
-		if (it != codes.end())
-			break_points.erase(static_cast<int>(it - codes.begin()));
-		m_emu->chipset.epscpu->RemoveExecutionBreakpoint(address);
-	}
-	else {
-		int idx = 0;
-		LookUp(address, &idx);
-		break_points.erase(idx);
-	}
+	const std::lock_guard lock(m_emu->access_mx);
+	m_emu->chipset.Core().Debug().RemoveExecutionBreakpoint(address);
 }
-
 void CodeViewer::ClearBreakpoints() {
-	if (auto* core = m_emu->chipset.t4x) {
-		core->ClearExecutionBreakpoints();
-		return;
-	}
-	break_points.clear();
-	if (m_emu->chipset.epscpu)
-		m_emu->chipset.epscpu->ClearExecutionBreakpoints();
+	const std::lock_guard lock(m_emu->access_mx);
+	auto& debug = m_emu->chipset.Core().Debug();
+	for (const auto& bp : debug.ExecutionBreakpoints()) debug.RemoveExecutionBreakpoint(bp.address);
 }
-
 std::vector<uint32_t> CodeViewer::GetBreakpoints() const {
-	if (m_emu->chipset.t4x) return m_emu->chipset.t4x->ExecutionBreakpoints();
+	const std::lock_guard lock(m_emu->access_mx);
 	std::vector<uint32_t> result;
-	for (const auto& [index, state] : break_points) {
-		if (state == 1 && index >= 0 && static_cast<size_t>(index) < codes.size())
-			result.push_back(codes[index].offset);
-	}
+	for (const auto& bp : m_emu->chipset.Core().Debug().ExecutionBreakpoints()) result.push_back(bp.address);
 	return result;
 }
-
-size_t CodeViewer::GetBreakpointCount() const {
-	if (auto* core = m_emu->chipset.t4x)
-		return core->ExecutionBreakpoints().size();
-	return break_points.size();
-}
+size_t CodeViewer::GetBreakpointCount() const { return GetBreakpoints().size(); }
 
 std::vector<CodeElem> CodeViewer::GetDisassembly(uint32_t address, size_t count) const {
 	std::vector<CodeElem> result;

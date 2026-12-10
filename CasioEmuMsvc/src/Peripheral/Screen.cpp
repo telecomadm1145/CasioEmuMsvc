@@ -587,7 +587,13 @@ namespace casioemu {
 				delete[] screen_buffer1;
 		}
 		void Initialise() override;
-		void Uninitialise() override;
+		// Shutdown teardown; the region objects unregister when destroyed.
+		void Uninitialise() override { PowerOff(); }
+		void PowerOn() override;
+		void PowerOff() override;
+		void SetupDisplayRegions();
+		void SetDisplayRegionsEnabled(bool on);
+		bool display_regions_installed = false;
 		void Frame() override;
 		void Reset() override;
 		void* QueryInterface(const char* name) override {
@@ -1179,6 +1185,20 @@ namespace casioemu {
 
 	template <HardwareId hardware_id>
 	void Screen<hardware_id>::StartUpdateThread() {
+#ifdef CASIOEMU_DETERMINISTIC_HEADLESS
+		if (emulator.headless) {
+			// Headless execution has no renderer to drive. Establish the active
+			// scan rate synchronously rather than letting a wall-clock worker
+			// normalize it at an arbitrary tick between differential checkpoints.
+			if constexpr (screen_scan::kEnableIndependentScanReport &&
+				(hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II)) {
+				const auto& chip = emulator.chipset;
+				const auto now = chip.GetScheduleStats().ticks * 1000 / emulator.GetCyclesPerSecond();
+				scan_report_state.Advance(now, screen_scan::CurrentGate());
+			}
+			return;
+		}
+#endif
 #if !defined(TEST_BUILD) && !defined(__EMSCRIPTEN__)
 		if (screen_thread.joinable()) {
 			if (screen_thread_running.load(std::memory_order_acquire))
@@ -1317,12 +1337,12 @@ namespace casioemu {
 									screen->lcd_history.InvalidateEpoch();
 							}
 							screen->screen_power = data & 0xf;
-						} // Release History before Initialise/Uninitialise takes Screen.
+						} // Release History before PowerOn/PowerOff takes Screen.
 						if (a && ((data & 1) == 0)) { // 关闭屏幕
-							((Screen*)region->userdata)->Uninitialise();
+							((Screen*)region->userdata)->PowerOff();
 						}
 						else {
-							((Screen*)region->userdata)->Initialise();
+							((Screen*)region->userdata)->PowerOn();
 						}
 					},
 					emulator);
@@ -1433,6 +1453,26 @@ namespace casioemu {
 			StartUpdateThread();
 			return;
 		}
+		if constexpr (hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II) {
+			// The display SFRs belong to the startup memory layout even while the
+			// panel is off. Install them disabled; PowerOn() enables them.
+			if (!display_regions_installed && !(screen_power & 1)) {
+				SetupDisplayRegions();
+				SetDisplayRegionsEnabled(false);
+			}
+		}
+		// PowerOn takes both locks itself; the state lock is not recursive.
+		// Either lock may be empty (no LCD history, or no locking needed), and
+		// unlocking an empty unique_lock throws (libc++ checks it).
+		if (history_lock.owns_lock()) history_lock.unlock();
+		if (state_lock.owns_lock()) state_lock.unlock();
+		PowerOn();
+	}
+
+	template <HardwareId hardware_id>
+	void Screen<hardware_id>::PowerOn() {
+		auto state_lock = LockScreenState();
+		auto history_lock = LockLcdMutation();
 		if (!(hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II) || (!enabled_2 && (screen_power & 1))) {
 			if constexpr (kCaptureLcdHistory) {
 				// Repeated power writes while already enabled leave history intact.
@@ -1442,20 +1482,170 @@ namespace casioemu {
 					scan_history_bound = true;
 				}
 			}
-			if constexpr (hardware_id != HW_CLASSWIZ_II) {
-				region_buffer.Setup(
-					0xF800, RowBufferSize(), "Screen/Buffer", this, [](MMURegion* region, size_t offset) {
+			SetupDisplayRegions();
+			SetDisplayRegionsEnabled(true);
+			enabled_2 = true;
+			if constexpr (screen_scan::kEnableIndependentScanReport &&
+				(hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II))
+				scan_report_state.Activate();
+		}
+		StartUpdateThread();
+	}
+
+	template <HardwareId hardware_id>
+	void Screen<hardware_id>::SetupDisplayRegions() {
+		display_regions_installed = true;
+		if constexpr (hardware_id != HW_CLASSWIZ_II) {
+			region_buffer.Setup(
+				0xF800, RowBufferSize(), "Screen/Buffer", this, [](MMURegion* region, size_t offset) {
+					offset -= region->base;
+					if (offset % ROW_SIZE >= ROW_SIZE_DISP)
+						return (uint8_t)0;
+					return ((Screen*)region->userdata)->screen_buffer[offset]; },
+				[](MMURegion* region, size_t offset, uint8_t data) {
+					offset -= region->base;
+					if (offset % ROW_SIZE >= ROW_SIZE_DISP)
+						return;
+
+					auto this_obj = (Screen*)region->userdata;
+					auto history_lock = this_obj->LockLcdMutation();
+					if constexpr (kCaptureLcdHistory) {
+						struct WriteContext {
+							Screen* screen;
+							size_t offset;
+							uint8_t data;
+						};
+						const auto write = [](void* raw) noexcept {
+							auto* context = static_cast<WriteContext*>(raw);
+							context->screen->screen_buffer[context->offset] = context->data;
+						};
+						const auto prepare = [](void* raw, ordinary_lcd_history::Event& event) noexcept {
+							auto* context = static_cast<WriteContext*>(raw);
+							event.buffer = ordinary_lcd_history::BufferId::F800;
+							event.offset = static_cast<uint32_t>(context->offset);
+							event.old_primary = context->screen->screen_buffer[context->offset];
+							event.new_primary = context->data;
+							event.write_plane_mask = ordinary_lcd_history::kPrimaryPlane;
+							return event.Changes()
+								? ordinary_lcd_history::PrepareResult::Commit
+								: ordinary_lcd_history::PrepareResult::NoChange;
+						};
+						WriteContext context{this_obj, offset, data};
+						if (this_obj->lcd_history.TryRecord(prepare, write, &context) ==
+							ordinary_lcd_history::TransactionResult::Committed)
+							return;
+					}
+					this_obj->screen_buffer[offset] = data; },
+				emulator);
+		}
+		else {
+			region_buffer.Setup(
+				0xF800, RowBufferSize(), "Screen/Buffer", this,
+				[](MMURegion* region, size_t offset) {
+					offset -= region->base;
+					if (offset % ROW_SIZE >= ROW_SIZE_DISP)
+						return (uint8_t)0;
+					if (((Screen*)region->userdata)->screen_select & 0x04) {
+						return ((Screen*)region->userdata)->screen_buffer1[offset];
+					}
+					else {
+						return ((Screen*)region->userdata)->screen_buffer[offset];
+					}
+				},
+				[](MMURegion* region, size_t offset, uint8_t data) {
+					offset -= region->base;
+					if (offset % ROW_SIZE >= ROW_SIZE_DISP)
+						return;
+
+					auto this_obj = (Screen*)region->userdata;
+					auto history_lock = this_obj->LockLcdMutation();
+					if constexpr (kCaptureLcdHistory) {
+						struct WriteContext {
+							Screen* screen;
+							size_t offset;
+							uint8_t data;
+							uint8_t plane_mask;
+						};
+						const auto write = [](void* raw) noexcept {
+							auto* context = static_cast<WriteContext*>(raw);
+							if (context->plane_mask == (ordinary_lcd_history::kPrimaryPlane | ordinary_lcd_history::kSecondaryPlane)) {
+								context->screen->screen_buffer1[context->offset] = context->screen->screen_buffer[context->offset] = context->data;
+							}
+							else if (context->plane_mask & ordinary_lcd_history::kSecondaryPlane) {
+								context->screen->screen_buffer1[context->offset] = context->data;
+							}
+							else {
+								context->screen->screen_buffer[context->offset] = context->data;
+							}
+						};
+						const auto prepare = [](void* raw, ordinary_lcd_history::Event& event) noexcept {
+							auto* context = static_cast<WriteContext*>(raw);
+							context->plane_mask = !(context->screen->screen_mode & 0x40)
+								? (ordinary_lcd_history::kPrimaryPlane | ordinary_lcd_history::kSecondaryPlane)
+								: ((context->screen->screen_select & 0x04)
+									? ordinary_lcd_history::kSecondaryPlane
+									: ordinary_lcd_history::kPrimaryPlane);
+							event.buffer = ordinary_lcd_history::BufferId::F800;
+							event.offset = static_cast<uint32_t>(context->offset);
+							event.write_plane_mask = context->plane_mask;
+							if (context->plane_mask & ordinary_lcd_history::kPrimaryPlane)
+								event.old_primary = context->screen->screen_buffer[context->offset];
+							if (context->plane_mask & ordinary_lcd_history::kSecondaryPlane)
+								event.old_secondary = context->screen->screen_buffer1[context->offset];
+							event.new_primary = context->data;
+							event.new_secondary = context->data;
+							return event.Changes()
+								? ordinary_lcd_history::PrepareResult::Commit
+								: ordinary_lcd_history::PrepareResult::NoChange;
+						};
+						WriteContext context{this_obj, offset, data, 0};
+						if (this_obj->lcd_history.TryRecord(prepare, write, &context) ==
+							ordinary_lcd_history::TransactionResult::Committed)
+							return;
+					}
+					if (!(this_obj->screen_mode & 0x40)) {
+						this_obj->screen_buffer1[offset] = this_obj->screen_buffer[offset] = data;
+						return;
+					}
+					if (this_obj->screen_select & 0x04)
+						this_obj->screen_buffer1[offset] = data;
+					else
+						this_obj->screen_buffer[offset] = data;
+				},
+				emulator);
+			if (!emulator.ModelDefinition.real_hardware) {
+				// region_buffer.Setup(
+				//	0xF800, (N_ROW + 1) * ROW_SIZE, "Screen/Buffer", this,
+				//	[](MMURegion* region, size_t offset) {
+				//		offset -= region->base;
+				//		if (offset % ROW_SIZE >= ROW_SIZE_DISP)
+				//			return (uint8_t)0;
+				//		return ((Screen*)region->userdata)->screen_buffer[offset];
+				//	},
+				//	[](MMURegion* region, size_t offset, uint8_t data) {
+				//		offset -= region->base;
+				//		if (offset % ROW_SIZE >= ROW_SIZE_DISP)
+				//			return;
+
+				//                auto this_obj = (Screen*)region->userdata;
+				//                this_obj->screen_buffer[offset] = data;
+				//        },
+				//        emulator);
+				region_buffer1.Setup(
+					0x89000, RowBufferSize(), "Screen/Buffer1", this,
+					[](MMURegion* region, size_t offset) {
 						offset -= region->base;
 						if (offset % ROW_SIZE >= ROW_SIZE_DISP)
 							return (uint8_t)0;
-						return ((Screen*)region->userdata)->screen_buffer[offset]; },
+						return ((Screen*)region->userdata)->screen_buffer1[offset];
+					},
 					[](MMURegion* region, size_t offset, uint8_t data) {
 						offset -= region->base;
 						if (offset % ROW_SIZE >= ROW_SIZE_DISP)
 							return;
 
 						auto this_obj = (Screen*)region->userdata;
-						auto history_lock = this_obj->LockLcdMutation();
+					auto history_lock = this_obj->LockLcdMutation();
 						if constexpr (kCaptureLcdHistory) {
 							struct WriteContext {
 								Screen* screen;
@@ -1464,15 +1654,15 @@ namespace casioemu {
 							};
 							const auto write = [](void* raw) noexcept {
 								auto* context = static_cast<WriteContext*>(raw);
-								context->screen->screen_buffer[context->offset] = context->data;
+								context->screen->screen_buffer1[context->offset] = context->data;
 							};
 							const auto prepare = [](void* raw, ordinary_lcd_history::Event& event) noexcept {
 								auto* context = static_cast<WriteContext*>(raw);
-								event.buffer = ordinary_lcd_history::BufferId::F800;
+								event.buffer = ordinary_lcd_history::BufferId::F800Secondary;
 								event.offset = static_cast<uint32_t>(context->offset);
-								event.old_primary = context->screen->screen_buffer[context->offset];
-								event.new_primary = context->data;
-								event.write_plane_mask = ordinary_lcd_history::kPrimaryPlane;
+								event.old_secondary = context->screen->screen_buffer1[context->offset];
+								event.new_secondary = context->data;
+								event.write_plane_mask = ordinary_lcd_history::kSecondaryPlane;
 								return event.Changes()
 									? ordinary_lcd_history::PrepareResult::Commit
 									: ordinary_lcd_history::PrepareResult::NoChange;
@@ -1482,201 +1672,80 @@ namespace casioemu {
 								ordinary_lcd_history::TransactionResult::Committed)
 								return;
 						}
-						this_obj->screen_buffer[offset] = data; },
+						this_obj->screen_buffer1[offset] = data;
+					},
 					emulator);
 			}
-			else {
-				region_buffer.Setup(
-					0xF800, RowBufferSize(), "Screen/Buffer", this,
-					[](MMURegion* region, size_t offset) {
-						offset -= region->base;
-						if (offset % ROW_SIZE >= ROW_SIZE_DISP)
-							return (uint8_t)0;
-						if (((Screen*)region->userdata)->screen_select & 0x04) {
-							return ((Screen*)region->userdata)->screen_buffer1[offset];
-						}
-						else {
-							return ((Screen*)region->userdata)->screen_buffer[offset];
-						}
-					},
-					[](MMURegion* region, size_t offset, uint8_t data) {
-						offset -= region->base;
-						if (offset % ROW_SIZE >= ROW_SIZE_DISP)
-							return;
+		}
+		// Display RAM handlers touch only the screen, which has no clock, so
+		// CPU batches need not sync the machine for them (MMURegion::sync_owner).
+		region_buffer.sync_owner = this;
+		region_buffer1.sync_owner = this;
+		if constexpr (hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II) {
+			SetupLcdControl<ordinary_lcd_history::Kind::Range, 0x2F, &Screen::screen_range>(
+				region_range, 0xF030, "Screen/Range");
+		}
+		else {
+			SetupLcdControl<ordinary_lcd_history::Kind::Range, 0x07, &Screen::screen_range>(
+				region_range, 0xF030, "Screen/Range");
+		}
 
-						auto this_obj = (Screen*)region->userdata;
-						auto history_lock = this_obj->LockLcdMutation();
+		if constexpr (hardware_id == HW_CLASSWIZ_II) {
+			region_mode.Setup(
+				0xF031, 1, "Screen/Mode", this,
+				[](MMURegion* region, size_t offset) {
+					auto screen = ((Screen*)region->userdata);
+					auto history_lock = screen->LockLcdMutation();
+					return screen->screen_mode;
+				},
+					[](MMURegion* region, size_t offset, uint8_t data) {
+						auto screen = ((Screen*)region->userdata);
+					auto history_lock = screen->LockLcdMutation();
 						if constexpr (kCaptureLcdHistory) {
 							struct WriteContext {
 								Screen* screen;
-								size_t offset;
 								uint8_t data;
-								uint8_t plane_mask;
 							};
 							const auto write = [](void* raw) noexcept {
 								auto* context = static_cast<WriteContext*>(raw);
-								if (context->plane_mask == (ordinary_lcd_history::kPrimaryPlane | ordinary_lcd_history::kSecondaryPlane)) {
-									context->screen->screen_buffer1[context->offset] = context->screen->screen_buffer[context->offset] = context->data;
-								}
-								else if (context->plane_mask & ordinary_lcd_history::kSecondaryPlane) {
-									context->screen->screen_buffer1[context->offset] = context->data;
-								}
-								else {
-									context->screen->screen_buffer[context->offset] = context->data;
-								}
+								context->screen->screen_mode = context->data & 127;
 							};
 							const auto prepare = [](void* raw, ordinary_lcd_history::Event& event) noexcept {
 								auto* context = static_cast<WriteContext*>(raw);
-								context->plane_mask = !(context->screen->screen_mode & 0x40)
-									? (ordinary_lcd_history::kPrimaryPlane | ordinary_lcd_history::kSecondaryPlane)
-									: ((context->screen->screen_select & 0x04)
-										? ordinary_lcd_history::kSecondaryPlane
-										: ordinary_lcd_history::kPrimaryPlane);
-								event.buffer = ordinary_lcd_history::BufferId::F800;
-								event.offset = static_cast<uint32_t>(context->offset);
-								event.write_plane_mask = context->plane_mask;
-								if (context->plane_mask & ordinary_lcd_history::kPrimaryPlane)
-									event.old_primary = context->screen->screen_buffer[context->offset];
-								if (context->plane_mask & ordinary_lcd_history::kSecondaryPlane)
-									event.old_secondary = context->screen->screen_buffer1[context->offset];
-								event.new_primary = context->data;
-								event.new_secondary = context->data;
-								return event.Changes()
-									? ordinary_lcd_history::PrepareResult::Commit
-									: ordinary_lcd_history::PrepareResult::NoChange;
+								const uint8_t old_value = context->screen->screen_mode & 127;
+								const uint8_t new_value = context->data & 127;
+								if ((old_value ^ new_value) & 0b1000)
+									return ordinary_lcd_history::PrepareResult::Reject;
+								event.kind = ordinary_lcd_history::Kind::Mode;
+								event.old_value = old_value;
+								event.new_value = new_value;
+								return old_value == new_value
+									? ordinary_lcd_history::PrepareResult::NoChange
+									: ordinary_lcd_history::PrepareResult::Commit;
 							};
-							WriteContext context{this_obj, offset, data, 0};
-							if (this_obj->lcd_history.TryRecord(prepare, write, &context) ==
-								ordinary_lcd_history::TransactionResult::Committed)
+							WriteContext context{screen, data};
+							const auto result = screen->lcd_history.TryRecord(prepare, write, &context);
+							if (result == ordinary_lcd_history::TransactionResult::Committed)
 								return;
 						}
-						if (!(this_obj->screen_mode & 0x40)) {
-							this_obj->screen_buffer1[offset] = this_obj->screen_buffer[offset] = data;
-							return;
+						auto old = screen->screen_mode & 0b1000;
+					auto new_ = data & 0b1000;
+					if (old ^ new_) {
+						if constexpr (kCaptureLcdHistory)
+							screen->lcd_history.InvalidateEpoch();
+						auto sb = screen->screen_buffer;
+						for (int iy = 0; iy != (N_ROW + 1); ++iy) {
+							for (int ix = 0; ix != ROW_SIZE_DISP; ++ix) {
+								sb[ix + iy * ROW_SIZE] = bit_lookup_table[sb[(ix)+iy * ROW_SIZE]];
+							}
 						}
-						if (this_obj->screen_select & 0x04)
-							this_obj->screen_buffer1[offset] = data;
-						else
-							this_obj->screen_buffer[offset] = data;
-					},
-					emulator);
-				if (!emulator.ModelDefinition.real_hardware) {
-					// region_buffer.Setup(
-					//	0xF800, (N_ROW + 1) * ROW_SIZE, "Screen/Buffer", this,
-					//	[](MMURegion* region, size_t offset) {
-					//		offset -= region->base;
-					//		if (offset % ROW_SIZE >= ROW_SIZE_DISP)
-					//			return (uint8_t)0;
-					//		return ((Screen*)region->userdata)->screen_buffer[offset];
-					//	},
-					//	[](MMURegion* region, size_t offset, uint8_t data) {
-					//		offset -= region->base;
-					//		if (offset % ROW_SIZE >= ROW_SIZE_DISP)
-					//			return;
-
-					//                auto this_obj = (Screen*)region->userdata;
-					//                this_obj->screen_buffer[offset] = data;
-					//        },
-					//        emulator);
-					region_buffer1.Setup(
-						0x89000, RowBufferSize(), "Screen/Buffer1", this,
-						[](MMURegion* region, size_t offset) {
-							offset -= region->base;
-							if (offset % ROW_SIZE >= ROW_SIZE_DISP)
-								return (uint8_t)0;
-							return ((Screen*)region->userdata)->screen_buffer1[offset];
-						},
-						[](MMURegion* region, size_t offset, uint8_t data) {
-							offset -= region->base;
-							if (offset % ROW_SIZE >= ROW_SIZE_DISP)
-								return;
-
-							auto this_obj = (Screen*)region->userdata;
-						auto history_lock = this_obj->LockLcdMutation();
-							if constexpr (kCaptureLcdHistory) {
-								struct WriteContext {
-									Screen* screen;
-									size_t offset;
-									uint8_t data;
-								};
-								const auto write = [](void* raw) noexcept {
-									auto* context = static_cast<WriteContext*>(raw);
-									context->screen->screen_buffer1[context->offset] = context->data;
-								};
-								const auto prepare = [](void* raw, ordinary_lcd_history::Event& event) noexcept {
-									auto* context = static_cast<WriteContext*>(raw);
-									event.buffer = ordinary_lcd_history::BufferId::F800Secondary;
-									event.offset = static_cast<uint32_t>(context->offset);
-									event.old_secondary = context->screen->screen_buffer1[context->offset];
-									event.new_secondary = context->data;
-									event.write_plane_mask = ordinary_lcd_history::kSecondaryPlane;
-									return event.Changes()
-										? ordinary_lcd_history::PrepareResult::Commit
-										: ordinary_lcd_history::PrepareResult::NoChange;
-								};
-								WriteContext context{this_obj, offset, data};
-								if (this_obj->lcd_history.TryRecord(prepare, write, &context) ==
-									ordinary_lcd_history::TransactionResult::Committed)
-									return;
+						for (int iy = 0; iy != (N_ROW + 1); ++iy) {
+							for (int ix = 0; ix != (ROW_SIZE_DISP / 2); ++ix) {
+								std::swap(sb[ix + iy * ROW_SIZE], sb[(ROW_SIZE_DISP - 1 - ix) + iy * ROW_SIZE]);
 							}
-							this_obj->screen_buffer1[offset] = data;
-						},
-						emulator);
-				}
-			}
-			if constexpr (hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II) {
-				SetupLcdControl<ordinary_lcd_history::Kind::Range, 0x2F, &Screen::screen_range>(
-					region_range, 0xF030, "Screen/Range");
-			}
-			else {
-				SetupLcdControl<ordinary_lcd_history::Kind::Range, 0x07, &Screen::screen_range>(
-					region_range, 0xF030, "Screen/Range");
-			}
-
-			if constexpr (hardware_id == HW_CLASSWIZ_II) {
-				region_mode.Setup(
-					0xF031, 1, "Screen/Mode", this,
-					[](MMURegion* region, size_t offset) {
-						auto screen = ((Screen*)region->userdata);
-						auto history_lock = screen->LockLcdMutation();
-						return screen->screen_mode;
-					},
-						[](MMURegion* region, size_t offset, uint8_t data) {
-							auto screen = ((Screen*)region->userdata);
-						auto history_lock = screen->LockLcdMutation();
-							if constexpr (kCaptureLcdHistory) {
-								struct WriteContext {
-									Screen* screen;
-									uint8_t data;
-								};
-								const auto write = [](void* raw) noexcept {
-									auto* context = static_cast<WriteContext*>(raw);
-									context->screen->screen_mode = context->data & 127;
-								};
-								const auto prepare = [](void* raw, ordinary_lcd_history::Event& event) noexcept {
-									auto* context = static_cast<WriteContext*>(raw);
-									const uint8_t old_value = context->screen->screen_mode & 127;
-									const uint8_t new_value = context->data & 127;
-									if ((old_value ^ new_value) & 0b1000)
-										return ordinary_lcd_history::PrepareResult::Reject;
-									event.kind = ordinary_lcd_history::Kind::Mode;
-									event.old_value = old_value;
-									event.new_value = new_value;
-									return old_value == new_value
-										? ordinary_lcd_history::PrepareResult::NoChange
-										: ordinary_lcd_history::PrepareResult::Commit;
-								};
-								WriteContext context{screen, data};
-								const auto result = screen->lcd_history.TryRecord(prepare, write, &context);
-								if (result == ordinary_lcd_history::TransactionResult::Committed)
-									return;
-							}
-							auto old = screen->screen_mode & 0b1000;
-						auto new_ = data & 0b1000;
-						if (old ^ new_) {
-							if constexpr (kCaptureLcdHistory)
-								screen->lcd_history.InvalidateEpoch();
-							auto sb = screen->screen_buffer;
+						}
+						if constexpr (hardware_id == HW_CLASSWIZ_II) {
+							sb = screen->screen_buffer1;
 							for (int iy = 0; iy != (N_ROW + 1); ++iy) {
 								for (int ix = 0; ix != ROW_SIZE_DISP; ++ix) {
 									sb[ix + iy * ROW_SIZE] = bit_lookup_table[sb[(ix)+iy * ROW_SIZE]];
@@ -1687,197 +1756,187 @@ namespace casioemu {
 									std::swap(sb[ix + iy * ROW_SIZE], sb[(ROW_SIZE_DISP - 1 - ix) + iy * ROW_SIZE]);
 								}
 							}
-							if constexpr (hardware_id == HW_CLASSWIZ_II) {
-								sb = screen->screen_buffer1;
-								for (int iy = 0; iy != (N_ROW + 1); ++iy) {
-									for (int ix = 0; ix != ROW_SIZE_DISP; ++ix) {
-										sb[ix + iy * ROW_SIZE] = bit_lookup_table[sb[(ix)+iy * ROW_SIZE]];
-									}
-								}
-								for (int iy = 0; iy != (N_ROW + 1); ++iy) {
-									for (int ix = 0; ix != (ROW_SIZE_DISP / 2); ++ix) {
-										std::swap(sb[ix + iy * ROW_SIZE], sb[(ROW_SIZE_DISP - 1 - ix) + iy * ROW_SIZE]);
-									}
-								}
-							}
 						}
-						screen->screen_mode = data & 127;
+					}
+					screen->screen_mode = data & 127;
+				},
+				emulator);
+		}
+		else if constexpr (hardware_id == HW_CLASSWIZ) {
+			if constexpr (kCaptureLcdHistory) {
+				region_mode.Setup(
+					0xF031, 1, "Screen/Mode", this,
+					[](MMURegion* region, size_t) {
+						return static_cast<uint8_t>(static_cast<Screen*>(region->userdata)->screen_mode & 63);
 					},
-					emulator);
-			}
-			else if constexpr (hardware_id == HW_CLASSWIZ) {
-				if constexpr (kCaptureLcdHistory) {
-					region_mode.Setup(
-						0xF031, 1, "Screen/Mode", this,
-						[](MMURegion* region, size_t) {
-							return static_cast<uint8_t>(static_cast<Screen*>(region->userdata)->screen_mode & 63);
-						},
-						[](MMURegion* region, size_t, uint8_t data) {
-							auto screen = static_cast<Screen*>(region->userdata);
-							auto history_lock = screen->LockLcdMutation();
-							struct WriteContext {
-								Screen* screen;
-								uint8_t data;
-							};
-							const auto write = [](void* raw) noexcept {
-								auto* context = static_cast<WriteContext*>(raw);
-								context->screen->screen_mode = context->data;
-							};
-							const auto prepare = [](void* raw, ordinary_lcd_history::Event& event) noexcept {
-								auto* context = static_cast<WriteContext*>(raw);
-								const uint8_t old_value = context->screen->screen_mode & 63;
-								const uint8_t new_value = context->data & 63;
-								event.kind = ordinary_lcd_history::Kind::Mode;
-								event.old_value = old_value;
-								event.new_value = new_value;
-								return old_value == new_value
-									? ordinary_lcd_history::PrepareResult::NoChange
-									: ordinary_lcd_history::PrepareResult::Commit;
-							};
-							WriteContext context{screen, static_cast<uint8_t>(data & 63)};
-							if (screen->lcd_history.TryRecord(prepare, write, &context) ==
-								ordinary_lcd_history::TransactionResult::Committed)
-								return;
-							screen->screen_mode = data & 63;
-						},
-						emulator);
-				}
-				else {
-					region_mode.Setup(0xF031, 1, "Screen/Mode", &screen_mode, MMURegion::DefaultRead<uint8_t, 63>,
-						MMURegion::DefaultWrite<uint8_t, 63>, emulator);
-				}
-			}
-			else {
-				SetupLcdControl<ordinary_lcd_history::Kind::Mode, 0x07, &Screen::screen_mode>(
-					region_mode, 0xF031, "Screen/Mode");
-			}
-			if constexpr (hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II) {
-				SetupLcdControl<ordinary_lcd_history::Kind::Contrast, 0x3F, &Screen::screen_contrast>(
-					region_contrast, 0xF032, "Screen/Contrast");
-				region_unk1.Setup(
-					0xF03E, 1, "Screen/Unk1", this,
-					[](MMURegion* region, size_t offset) {
-						return (uint8_t)0;
-					},
-					[](MMURegion* region, size_t offset, uint8_t data) {
-						((Screen*)region->userdata)->emulator.chipset.mmu.WriteData(0xF817, data);
-					},
-					emulator);
-				region_unk2.Setup(
-					0xF03F, 1, "Screen/Unk2", this,
-					[](MMURegion* region, size_t offset) {
-						return (uint8_t)0;
-					},
-					[](MMURegion* region, size_t offset, uint8_t data) {
-						((Screen*)region->userdata)->emulator.chipset.mmu.WriteData(0xF817, data);
+					[](MMURegion* region, size_t, uint8_t data) {
+						auto screen = static_cast<Screen*>(region->userdata);
+						auto history_lock = screen->LockLcdMutation();
+						struct WriteContext {
+							Screen* screen;
+							uint8_t data;
+						};
+						const auto write = [](void* raw) noexcept {
+							auto* context = static_cast<WriteContext*>(raw);
+							context->screen->screen_mode = context->data;
+						};
+						const auto prepare = [](void* raw, ordinary_lcd_history::Event& event) noexcept {
+							auto* context = static_cast<WriteContext*>(raw);
+							const uint8_t old_value = context->screen->screen_mode & 63;
+							const uint8_t new_value = context->data & 63;
+							event.kind = ordinary_lcd_history::Kind::Mode;
+							event.old_value = old_value;
+							event.new_value = new_value;
+							return old_value == new_value
+								? ordinary_lcd_history::PrepareResult::NoChange
+								: ordinary_lcd_history::PrepareResult::Commit;
+						};
+						WriteContext context{screen, static_cast<uint8_t>(data & 63)};
+						if (screen->lcd_history.TryRecord(prepare, write, &context) ==
+							ordinary_lcd_history::TransactionResult::Committed)
+							return;
+						screen->screen_mode = data & 63;
 					},
 					emulator);
 			}
 			else {
-				SetupLcdControl<ordinary_lcd_history::Kind::Contrast, 0x1f, &Screen::screen_contrast>(
-					region_contrast, 0xF032, "Screen/Contrast");
+				region_mode.Setup(0xF031, 1, "Screen/Mode", &screen_mode, MMURegion::DefaultRead<uint8_t, 63>,
+					MMURegion::DefaultWrite<uint8_t, 63>, emulator);
+			}
+		}
+		else {
+			SetupLcdControl<ordinary_lcd_history::Kind::Mode, 0x07, &Screen::screen_mode>(
+				region_mode, 0xF031, "Screen/Mode");
+		}
+		if constexpr (hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II) {
+			SetupLcdControl<ordinary_lcd_history::Kind::Contrast, 0x3F, &Screen::screen_contrast>(
+				region_contrast, 0xF032, "Screen/Contrast");
+			region_unk1.Setup(
+				0xF03E, 1, "Screen/Unk1", this,
+				[](MMURegion* region, size_t offset) {
+					return (uint8_t)0;
+				},
+				[](MMURegion* region, size_t offset, uint8_t data) {
+					((Screen*)region->userdata)->emulator.chipset.mmu.WriteData(0xF817, data);
+				},
+				emulator);
+			region_unk2.Setup(
+				0xF03F, 1, "Screen/Unk2", this,
+				[](MMURegion* region, size_t offset) {
+					return (uint8_t)0;
+				},
+				[](MMURegion* region, size_t offset, uint8_t data) {
+					((Screen*)region->userdata)->emulator.chipset.mmu.WriteData(0xF817, data);
+				},
+				emulator);
+		}
+		else {
+			SetupLcdControl<ordinary_lcd_history::Kind::Contrast, 0x1f, &Screen::screen_contrast>(
+				region_contrast, 0xF032, "Screen/Contrast");
+		}
+
+		if constexpr (hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II) {
+			if constexpr (kCaptureLcdHistory) {
+				region_select.Setup(
+					0xF037, 1, "Screen/Select", this,
+					[](MMURegion* region, size_t) {
+						return static_cast<uint8_t>(static_cast<Screen*>(region->userdata)->screen_select & (0x04 | 1));
+					},
+					[](MMURegion* region, size_t, uint8_t data) {
+						auto screen = static_cast<Screen*>(region->userdata);
+						auto history_lock = screen->LockLcdMutation();
+						struct WriteContext {
+							Screen* screen;
+							uint8_t data;
+						};
+						const auto write = [](void* raw) noexcept {
+							auto* context = static_cast<WriteContext*>(raw);
+							context->screen->screen_select = context->data & (0x04 | 1);
+						};
+						const auto prepare = [](void* raw, ordinary_lcd_history::Event& event) noexcept {
+							auto* context = static_cast<WriteContext*>(raw);
+							const uint8_t old_value = context->screen->screen_select & (0x04 | 1);
+							const uint8_t new_value = context->data & (0x04 | 1);
+							event.kind = ordinary_lcd_history::Kind::Select;
+							event.old_value = old_value;
+							event.new_value = new_value;
+							return old_value == new_value
+								? ordinary_lcd_history::PrepareResult::NoChange
+								: ordinary_lcd_history::PrepareResult::Commit;
+						};
+						WriteContext context{screen, data};
+						if (screen->lcd_history.TryRecord(prepare, write, &context) ==
+							ordinary_lcd_history::TransactionResult::Committed)
+							return;
+						screen->screen_select = data & (0x04 | 1);
+					},
+					emulator);
+			}
+			else {
+				region_select.Setup(0xF037, 1, "Screen/Select", &screen_select, MMURegion::DefaultRead < uint8_t, 0x04 | 1 >,
+					MMURegion::DefaultWrite < uint8_t, 0x04 | 1 >, emulator);
 			}
 
-			if constexpr (hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II) {
-				if constexpr (kCaptureLcdHistory) {
-					region_select.Setup(
-						0xF037, 1, "Screen/Select", this,
-						[](MMURegion* region, size_t) {
-							return static_cast<uint8_t>(static_cast<Screen*>(region->userdata)->screen_select & (0x04 | 1));
-						},
-						[](MMURegion* region, size_t, uint8_t data) {
-							auto screen = static_cast<Screen*>(region->userdata);
-							auto history_lock = screen->LockLcdMutation();
-							struct WriteContext {
-								Screen* screen;
-								uint8_t data;
-							};
-							const auto write = [](void* raw) noexcept {
-								auto* context = static_cast<WriteContext*>(raw);
-								context->screen->screen_select = context->data & (0x04 | 1);
-							};
-							const auto prepare = [](void* raw, ordinary_lcd_history::Event& event) noexcept {
-								auto* context = static_cast<WriteContext*>(raw);
-								const uint8_t old_value = context->screen->screen_select & (0x04 | 1);
-								const uint8_t new_value = context->data & (0x04 | 1);
-								event.kind = ordinary_lcd_history::Kind::Select;
-								event.old_value = old_value;
-								event.new_value = new_value;
-								return old_value == new_value
-									? ordinary_lcd_history::PrepareResult::NoChange
-									: ordinary_lcd_history::PrepareResult::Commit;
-							};
-							WriteContext context{screen, data};
-							if (screen->lcd_history.TryRecord(prepare, write, &context) ==
-								ordinary_lcd_history::TransactionResult::Committed)
-								return;
-							screen->screen_select = data & (0x04 | 1);
-						},
-						emulator);
-				}
-				else {
-					region_select.Setup(0xF037, 1, "Screen/Select", &screen_select, MMURegion::DefaultRead < uint8_t, 0x04 | 1 >,
-						MMURegion::DefaultWrite < uint8_t, 0x04 | 1 >, emulator);
-				}
+			SetupLcdControl<ordinary_lcd_history::Kind::Brightness, 0x07, &Screen::screen_brightness>(
+				region_brightness, 0xF033, "Screen/Brightness");
 
-				SetupLcdControl<ordinary_lcd_history::Kind::Brightness, 0x07, &Screen::screen_brightness>(
-					region_brightness, 0xF033, "Screen/Brightness");
-
-				/*
+			/*
 cwx中F03B的值应该是由屏幕扫描和F035/F036决定的
 1.每行扫描的时间大概是( [0xF034] * 25 ) us
 2.F03B的mask是3，屏幕每扫描( [0xF036] == 0 ? 64 : [0xF035] )行后F03B的基础值会在0和3之间切换，如果F036是0的话这个循环的半周期和屏幕扫描应该是对齐的，也就是F03B的基础值切换后对应屏幕的第0行扫描（注：F035.0始终为1）
 3.扫描屏幕的第0行 (对应bit0?) 及第32行 (对应bit1?) 时，F03B对应的bit会反转
 
 n为行扫描计数，[0xF03B] = ( ( n / ( [0xF036] == 0 ? 64 : [0xF035] ) ) % 2 ? 3 : 0 ) ^ ( n % 64 == 0 ? 1 : ( n % 64 == 32 ? 2 : 0)  )
-				*/
+			*/
 
-				if constexpr (screen_scan::kEnableIndependentScanReport) {
-					SetupIndependentScanRegions();
-				}
-				else {
-					region_scan_report_op1.Setup(0xF035, 1, "Screen/ScanReportOption1", &screen_scan_report_op1, MMURegion::DefaultRead<uint8_t, 0x1E>,
-						MMURegion::DefaultWrite<uint8_t, 0x1E>, emulator);
-
-					region_scan_report_en.Setup(0xF036, 1, "Screen/ScanReportOptionEnable", &screen_scan_report_en, MMURegion::DefaultRead<uint8_t, 0b1001>,
-						MMURegion::DefaultWrite<uint8_t, 0b1001>, emulator);
-
-					region_scan_report.Setup(0xF03B, 1, "Screen/ScanReport", &screen_scan_report, MMURegion::DefaultRead<uint8_t, 0x3>,
-						MMURegion::IgnoreWrite, emulator);
-				}
+			if constexpr (screen_scan::kEnableIndependentScanReport) {
+				SetupIndependentScanRegions();
 			}
 			else {
-				screen_scan_report_op1 = 0x17;
-				screen_scan_report_en = 1;
-			}
+				region_scan_report_op1.Setup(0xF035, 1, "Screen/ScanReportOption1", &screen_scan_report_op1, MMURegion::DefaultRead<uint8_t, 0x1E>,
+					MMURegion::DefaultWrite<uint8_t, 0x1E>, emulator);
 
-			if constexpr (screen_scan::kEnableIndependentScanReport &&
-				(hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II)) {
-				SetupLcdControl<ordinary_lcd_history::Kind::Offset, 0x3F, &Screen::screen_offset>(
-					region_offset, 0xF039, "Screen/DSPOFST");
-			}
-			else if constexpr (hardware_id == HardwareId::HW_FX_5800P || hardware_id == HardwareId::HW_ES_PLUS) {
-				region_refresh_rate.Setup(0xF034, 1, "Screen/Unknown_F034", &unk_f034, MMURegion::DefaultRead<uint8_t, 0b11>,
-					MMURegion::DefaultWrite<uint8_t, 0b11>, emulator);
-			}
-			else {
-				region_offset.Setup(0xF039, 1, "Screen/DSPOFST", &screen_offset, MMURegion::DefaultRead<uint8_t, 0x3F>,
-					MMURegion::DefaultWrite<uint8_t, 0x3F>, emulator);
+				region_scan_report_en.Setup(0xF036, 1, "Screen/ScanReportOptionEnable", &screen_scan_report_en, MMURegion::DefaultRead<uint8_t, 0b1001>,
+					MMURegion::DefaultWrite<uint8_t, 0b1001>, emulator);
 
-				// 25us
-				region_refresh_rate.Setup(0xF034, 1, "Screen/RefreshRate", &screen_refresh_rate, MMURegion::DefaultRead<uint8_t, 0x7F>,
-					MMURegion::DefaultWrite<uint8_t, 0x7F>, emulator);
+				region_scan_report.Setup(0xF03B, 1, "Screen/ScanReport", &screen_scan_report, MMURegion::DefaultRead<uint8_t, 0x3>,
+					MMURegion::IgnoreWrite, emulator);
 			}
-			enabled_2 = true;
-			if constexpr (screen_scan::kEnableIndependentScanReport &&
-				(hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II))
-				scan_report_state.Activate();
 		}
-		StartUpdateThread();
+		else {
+			screen_scan_report_op1 = 0x17;
+			screen_scan_report_en = 1;
+		}
+
+		if constexpr (screen_scan::kEnableIndependentScanReport &&
+			(hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II)) {
+			SetupLcdControl<ordinary_lcd_history::Kind::Offset, 0x3F, &Screen::screen_offset>(
+				region_offset, 0xF039, "Screen/DSPOFST");
+		}
+		else if constexpr (hardware_id == HardwareId::HW_FX_5800P || hardware_id == HardwareId::HW_ES_PLUS) {
+			region_refresh_rate.Setup(0xF034, 1, "Screen/Unknown_F034", &unk_f034, MMURegion::DefaultRead<uint8_t, 0b11>,
+				MMURegion::DefaultWrite<uint8_t, 0b11>, emulator);
+		}
+		else {
+			region_offset.Setup(0xF039, 1, "Screen/DSPOFST", &screen_offset, MMURegion::DefaultRead<uint8_t, 0x3F>,
+				MMURegion::DefaultWrite<uint8_t, 0x3F>, emulator);
+
+			// 25us
+			region_refresh_rate.Setup(0xF034, 1, "Screen/RefreshRate", &screen_refresh_rate, MMURegion::DefaultRead<uint8_t, 0x7F>,
+				MMURegion::DefaultWrite<uint8_t, 0x7F>, emulator);
+		}
 	}
 
 	template <HardwareId hardware_id>
-	void Screen<hardware_id>::Uninitialise() {
+	void Screen<hardware_id>::SetDisplayRegionsEnabled(bool on) {
+		for (auto* region : {&region_buffer, &region_buffer1, &region_range, &region_mode, &region_contrast,
+				 &region_select, &region_scan_report_op1, &region_scan_report_en, &region_scan_report,
+				 &region_unk1, &region_unk2, &region_brightness, &region_refresh_rate, &region_offset})
+			region->SetEnabled(on);
+	}
+
+	template <HardwareId hardware_id>
+	void Screen<hardware_id>::PowerOff() {
 		auto state_lock = LockScreenState();
 		auto history_lock = LockLcdMutation();
 		if (!enabled_2)
@@ -1889,52 +1948,52 @@ n为行扫描计数，[0xF03B] = ( ( n / ( [0xF036] == 0 ? 64 : [0xF035] ) ) % 2
 			fillRandomData(screen_buffer1, RowBufferSize());
 		}
 		if constexpr (hardware_id != HW_CLASSWIZ_II) {
-			region_buffer.Kill();
+			region_buffer.SetEnabled(false);
 		}
 		else {
 			if (!emulator.ModelDefinition.real_hardware) {
-				region_buffer.Kill();
-				region_buffer1.Kill();
+				region_buffer.SetEnabled(false);
+				region_buffer1.SetEnabled(false);
 			}
 			else {
-				region_buffer.Kill();
+				region_buffer.SetEnabled(false);
 			}
 		}
 		screen_range = 0;
-		region_range.Kill();
+		region_range.SetEnabled(false);
 		screen_mode = 0;
-		region_mode.Kill();
+		region_mode.SetEnabled(false);
 		screen_contrast = 0;
-		region_contrast.Kill();
+		region_contrast.SetEnabled(false);
 		if constexpr (hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II) {
 			screen_select = 0;
-			region_select.Kill();
+			region_select.SetEnabled(false);
 			if constexpr (screen_scan::kEnableIndependentScanReport) {
 				scan_report_state.Deactivate();
-				region_scan_report_op1.Kill();
-				region_scan_report_en.Kill();
-				region_scan_report.Kill();
+				region_scan_report_op1.SetEnabled(false);
+				region_scan_report_en.SetEnabled(false);
+				region_scan_report.SetEnabled(false);
 			}
 			else {
 				screen_scan_report_op1 = 0;
-				region_scan_report_op1.Kill();
+				region_scan_report_op1.SetEnabled(false);
 				screen_scan_report_en = 0;
-				region_scan_report_en.Kill();
+				region_scan_report_en.SetEnabled(false);
 				screen_scan_report = 0;
-				region_scan_report.Kill();
+				region_scan_report.SetEnabled(false);
 			}
-			region_unk1.Kill();
-			region_unk2.Kill();
+			region_unk1.SetEnabled(false);
+			region_unk2.SetEnabled(false);
 			screen_brightness = 0;
-			region_brightness.Kill();
+			region_brightness.SetEnabled(false);
 		}
 		if constexpr (!screen_scan::kEnableIndependentScanReport ||
 			!(hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II))
 			screen_refresh_rate = 0;
-		region_refresh_rate.Kill();
+		region_refresh_rate.SetEnabled(false);
 		if constexpr (hardware_id != HardwareId::HW_FX_5800P && hardware_id != HardwareId::HW_ES_PLUS) {
 			screen_offset = 0;
-			region_offset.Kill();
+			region_offset.SetEnabled(false);
 		}
 		enabled_2 = false;
 	}

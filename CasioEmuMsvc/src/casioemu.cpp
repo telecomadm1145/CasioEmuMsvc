@@ -182,6 +182,41 @@ static bool IsScreenMirrorWindowEvent(const SDL_Event& event) {
 	return eventWindow && SDL_GetWindowData(eventWindow, SCREEN_MIRROR_WINDOW_DATA_KEY);
 }
 
+#ifdef __ANDROID__
+// SDL has no blocking event wait on Android: SDL_WaitEventTimeout polls every
+// millisecond there. Every Android event (touch, keys, lifecycle, the frame
+// pusher) is queued through SDL_PushEvent, so an event watcher can wake the
+// main loop instead.
+static SDL_sem* g_event_wake = nullptr;
+
+static int SDLCALL WakeMainLoop(void*, SDL_Event*) {
+	SDL_SemPost(g_event_wake);
+	return 0;
+}
+#endif
+
+// Waits up to timeout_ms for an event; returns false if none arrived.
+static bool WaitForEvent(SDL_Event& event, Uint32 timeout_ms) {
+#ifdef __ANDROID__
+	if (!g_event_wake) {
+		g_event_wake = SDL_CreateSemaphore(0);
+		SDL_AddEventWatch(WakeMainLoop, nullptr);
+	}
+	if (SDL_PollEvent(&event))
+		return true;
+	if (SDL_SemWaitTimeout(g_event_wake, timeout_ms) != 0)
+		return SDL_PollEvent(&event);
+	if (SDL_PollEvent(&event))
+		return true;
+	// The watcher runs just before the event is queued, so a wake can come a
+	// moment early.
+	SDL_Delay(1);
+	return SDL_PollEvent(&event);
+#else
+	return SDL_WaitEventTimeout(&event, static_cast<int>(timeout_ms));
+#endif
+}
+
 int main(int argc, char* argv[]) {
 #ifdef _WIN32
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE);
@@ -299,6 +334,7 @@ int main(int argc, char* argv[]) {
 	low_perf_ext = !argv_map["low_perf_ext"].empty();
 	Emulator emulator(argv_map, false, std::move(startup_resources));
 	m_emu = &emulator;
+	emulator.SetJitEnabled(ThemeManager::Instance().Settings().enableJit);
 
 	// static std::atomic<bool> running(true);
 	
@@ -377,7 +413,10 @@ int main(int argc, char* argv[]) {
 		SDL_Event event{};
 		busy = false;
 		DiscordRPC::Update();
-		if (!SDL_PollEvent(&event))
+		// Sleep until an event arrives rather than spinning on SDL_PollEvent:
+		// the frame pusher (t3) and input both wake this up. The timeout only
+		// keeps Discord callbacks and the Running() check going.
+		if (!WaitForEvent(event, 100))
 			continue;
 		busy = true;
 		if (event.type == frame_event) {

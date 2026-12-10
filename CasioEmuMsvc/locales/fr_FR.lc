@@ -170,6 +170,8 @@ Ui.InjectionFilePath=Chemin d'injection
 Ui.DisableVibration=Retour haptique désactivé
 Ui.LowPerformanceMode=Mode économie d'énergie
 Ui.LowPerformanceTooltip=Limite le taux de rafraîchissement à 25 FPS pour réduire l'utilisation du CPU/batterie
+Ui.EnableJit=CPU rapide (JIT)
+Ui.EnableJitTooltip=Compile le code de la calculatrice en code natif : moins de charge CPU et de chaleur pendant les calculs. Désactivé pendant le débogage.
 
 Rop.Input=Entrée payload
 Rop.InputSize=Taille du payload

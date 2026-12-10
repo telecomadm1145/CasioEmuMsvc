@@ -7,6 +7,7 @@
 #include "WebDebuggerGui.h"
 #endif
 #include "Ui.hpp"
+#include "Chipset/U8Jit.hpp"
 #include <Gui.h>
 #include <Localization.h>
 #include <fstream>
@@ -66,6 +67,19 @@ public:
 #ifdef __ANDROID__
 		ImGui::Checkbox("Ui.DisableVibration"_lc, &setting_DisableVibration);
 #endif
+		if (casioemu::U8Jit::Supported()) {
+			bool enable_jit = settings.enableJit;
+			if (ImGui::Checkbox("Ui.EnableJit"_lc, &enable_jit)) {
+				settings.enableJit = enable_jit;
+				if (m_emu) m_emu->SetJitEnabled(enable_jit);
+				tm.SaveSettings();
+			}
+			if (ImGui::IsItemHovered()) {
+				ImGui::BeginTooltip();
+				ImGui::TextUnformatted("Ui.EnableJitTooltip"_lc);
+				ImGui::EndTooltip();
+			}
+		}
 
 		float currentFontScale = tm.GetFontScale();
 		if (ImGui::SliderFloat("Ui.Scale"_lc, &currentFontScale, 0.5f, 3.0f, "%.2f")) {

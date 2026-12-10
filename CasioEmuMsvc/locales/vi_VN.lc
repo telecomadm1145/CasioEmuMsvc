@@ -170,6 +170,8 @@ Ui.InjectionFilePath=Đường dẫn file custom inj
 Ui.DisableVibration=Tắt rung
 Ui.LowPerformanceMode=Chế độ hiệu suất thấp
 Ui.LowPerformanceTooltip=Giới hạn FPS ở mức ~25 để giảm tải CPU
+Ui.EnableJit=CPU nhanh (JIT)
+Ui.EnableJitTooltip=Biên dịch mã của máy tính sang mã gốc: giảm tải CPU và nhiệt khi tính toán. Tự tắt khi gỡ lỗi.
 
 Rop.Input=Đầu vào
 Rop.InputSize=Nhập

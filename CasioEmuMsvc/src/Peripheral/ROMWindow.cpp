@@ -43,6 +43,9 @@ namespace casioemu {
 					return ((uint8_t*)(region->userdata))[address - region->base];
 				},
 				write_function, emulator);
+		// Plain ROM bytes: reads bypass the callback. Writes keep the callback
+		// (ignored, or reported with strict_memory). ROM edits happen in place.
+		emulator.chipset.mmu.SetDirectAccess(&region, offset >= 0 ? 0 : region_base, false);
 	}
 
 	void ROMWindow::Initialise() {

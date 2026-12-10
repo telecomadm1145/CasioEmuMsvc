@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "Ui.hpp"
 #include <atomic>
 #include <cstdint>
@@ -61,7 +61,6 @@ public:
 
 	void SetupHooks();
 
-	void TryTrigBp(uint32_t addr_edit, bool write);
 
 	void RenderCore() override;
 

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "Emulator.hpp"
 #include "Ui.hpp"
@@ -21,6 +21,7 @@ public:
 	WatchWindow() : UIWindow("Watch"){};
 
 	void RenderCore() override;
+	bool NeedsBacktrace() const override { return true; }
 
 	void ShowRX();
 

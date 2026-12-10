@@ -4,6 +4,10 @@
 
 namespace casioemu {
 
+void T4xCore::SetDebugHooks(InstructionHook instruction, MemoryHook memory, InterruptHook interrupt) {
+	const std::lock_guard lock(mutex);
+	instruction_hook = std::move(instruction); memory_hook = std::move(memory); interrupt_hook = std::move(interrupt);
+}
 void T4xCore::MemoryAccess(uint32_t address, uint8_t value, bool write) {
 	for (auto& bp : memory_breakpoints) {
 		if (!bp.enabled || bp.address != address || bp.write != write ||
@@ -47,6 +51,8 @@ bool T4xCore::BeforeInstruction() {
 }
 void T4xCore::AfterInstruction() {
 	tracking_memory = false;
+	if (instruction_hook && instruction_hook(instruction_pc, state.pc, uint8_t(StackPointer())) && !debug_stop.stopped())
+		Stop(DebugStopReason::Hook);
 	if (debug_stop.stopped()) {
 		// Watchpoints stop at the completed instruction, including its side effects.
 		debug_stop.program_counter = state.pc;

@@ -21,5 +21,7 @@ namespace casioemu
 		void Initialise();
 		void Reset();
 		void Tick();
+		uint64_t NextEventIn() const override;
+		void Advance(uint64_t ticks) override { if (NextEventIn() != NoEvent) Peripheral::Advance(ticks); }
 	};
 }

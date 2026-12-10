@@ -24,20 +24,18 @@ struct CallAnalysis : public UIWindow {
 	};
 	std::map<uint32_t, std::vector<FunctionCall>> funcs;
 	std::vector<FunctionCall> viewing_calls;
-	CallAnalysis() : UIWindow("Funcs") {
-		SetupHook(on_call_function, [this](casioemu::CPU& sender, const FunctionEventArgs& ea) {
-			const uint32_t xr0 = (static_cast<uint32_t>(sender.reg_r[3]) << 24) |
-				(static_cast<uint32_t>(sender.reg_r[2]) << 16) |
-				(static_cast<uint32_t>(sender.reg_r[1]) << 8) |
-				static_cast<uint32_t>(sender.reg_r[0]);
-			OnCallFunction(ea.pc, ea.lr, xr0, sender.GetBacktrace());
-		});
-		SetupHook(on_eps_call_function, [this](const EpsFunctionEventArgs& ea) {
-			OnCallFunction(ea.function.pc, ea.function.lr, ea.accumulator, ea.backtrace);
-		});
-		SetupHook(on_t4x_call_function, [this](const StandaloneFunctionEventArgs& ea) {
-			OnCallFunction(ea.function.pc, ea.function.lr, ea.accumulator, ea.backtrace);
-		});
+	uint64_t function_subscription = 0;
+	CallAnalysis() : UIWindow("Funcs") {}
+	~CallAnalysis() override {
+		if (m_emu) { const std::lock_guard lock(m_emu->access_mx); UnsubscribeCoreFunction(function_subscription); }
+	}
+	void SetRecording(bool enabled) {
+		is_call_recoding = enabled;
+		if (enabled && !function_subscription) function_subscription = SubscribeCoreFunction(
+			[this](casioemu::Chipset&, const StandaloneFunctionEventArgs& ea, bool call) {
+				if (call) OnCallFunction(ea.function.pc, ea.function.lr, ea.accumulator, ea.backtrace);
+			});
+		if (!enabled && function_subscription) { UnsubscribeCoreFunction(function_subscription); function_subscription = 0; }
 	}
 
 	void OnCallFunction(uint32_t pc, uint32_t lr, uint32_t xr0, const std::string& backtrace) {
@@ -61,18 +59,20 @@ struct CallAnalysis : public UIWindow {
 	}
 
 	void DebugStart(bool filterCaller, uint32_t callerAddress, bool filterCallee, uint32_t calleeAddress) {
+		const std::lock_guard execution_lock(m_emu->access_mx);
 		std::lock_guard lock(data_mutex);
 		check_caller = filterCaller;
 		caller_v = callerAddress;
 		check_callee = filterCallee;
 		callee_v = calleeAddress;
 		funcs.clear();
-		is_call_recoding = true;
+		SetRecording(true);
 	}
 
 	void DebugStop() {
+		const std::lock_guard execution_lock(m_emu->access_mx);
 		std::lock_guard lock(data_mutex);
-		is_call_recoding = false;
+		SetRecording(false);
 	}
 
 	void DebugClear() {
@@ -95,6 +95,7 @@ struct CallAnalysis : public UIWindow {
 	}
 
 	void RenderCore() override {
+		const std::lock_guard execution_lock(m_emu->access_mx);
 		std::lock_guard lock(data_mutex);
 		if (message.size()) {
 			if (ImGui::Button("CallAnalysis.Close"_lc)) {
@@ -106,7 +107,7 @@ struct CallAnalysis : public UIWindow {
 		}
 		if (is_call_recoding) {
 			if (ImGui::Button("CallAnalysis.Stop"_lc)) {
-				is_call_recoding = false;
+				SetRecording(false);
 			}
 			ImGui::SameLine();
 			if (ImGui::Button("CallAnalysis.Clear"_lc)) {
@@ -191,7 +192,7 @@ struct CallAnalysis : public UIWindow {
 				return;
 			}
 			if (ImGui::Button("CallAnalysis.StartRec"_lc)) {
-				is_call_recoding = true;
+				SetRecording(true);
 				funcs.clear();
 			}
 			ImGui::SameLine();

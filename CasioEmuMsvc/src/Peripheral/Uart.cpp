@@ -2,6 +2,8 @@
 #include <MMURegion.hpp>
 #include <iostream>
 #include <queue>
+#include "Binary.h"
+#include "Emulator.hpp"
 
 namespace casioemu {
 	class Uart : public Peripheral {
@@ -15,6 +17,7 @@ namespace casioemu {
 		using Peripheral::Peripheral;
 
 		void Initialise() {
+			clock_type = CLOCK_SYSCLK;
 			region_UA0BUF.Setup(0xF290, 1, "Uart0/Buffer", this, UartRead, UartWrite, emulator);
 			region_UA0CON.Setup(0xF291, 1, "Uart0/Control", &uart_control,
 				MMURegion::DefaultRead<uint8_t, 0x1>, MMURegion::DefaultWrite<uint8_t, 0x1>, emulator);
@@ -43,6 +46,24 @@ namespace casioemu {
 		}
 
 		std::queue<char> input;
+		// Host stdin arrives independently of emulated time, and the polled
+		// characters and status are only observable through this block's SFRs.
+		// Every SFR access first advances peripherals to the accessing tick, so
+		// polling lazily is equivalent: n ticks poll up to n characters.
+		uint64_t NextEventIn() const override { return NoEvent; }
+		void Advance(uint64_t ticks) override {
+			while (ticks-- && HostInputAvailable()) Poll();
+			UpdateStatus();
+		}
+		void SaveTimingState(std::ostream& os) override {
+			Binary::Write(os, uart_status);
+			Binary::Write(os, uart_control);
+			Binary::Write(os, uart_mod0);
+			Binary::Write(os, uart_mod1);
+			auto pending = input;
+			Binary::Write(os, pending.size());
+			while (!pending.empty()) { Binary::Write(os, pending.front()); pending.pop(); }
+		}
 
 		uint8_t UartDataRead() {
 			if ((uart_mod0 & 1) && uart_control) {
@@ -76,13 +97,27 @@ namespace casioemu {
 
 		void Tick() {
 			// 检查是否有标准输入
-			if (std::cin.rdbuf()->in_avail() > 0) {
-				char c;
-				if (std::cin.get(c)) {
-					input.push(c);
-				}
-			}
+			if (HostInputAvailable())
+				Poll();
+			UpdateStatus();
+		}
 
+		bool HostInputAvailable() const {
+#ifdef CASIOEMU_DETERMINISTIC_HEADLESS
+			// Differential runs must not depend on whatever the host attached to stdin.
+			if (emulator.headless) return false;
+#endif
+			return std::cin.rdbuf()->in_avail() > 0;
+		}
+
+		void Poll() {
+			char c;
+			if (std::cin.get(c)) {
+				input.push(c);
+			}
+		}
+
+		void UpdateStatus() {
 			// 更新状态位
 			if (uart_mod0 & 1) {					  // 接收模式
 				uart_status = !input.empty() ? 1 : 0; // 有数据可读时置位

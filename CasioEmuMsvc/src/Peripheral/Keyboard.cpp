@@ -4,6 +4,7 @@
 #include <SDL_image.h>
 
 #include "Chipset/Chipset.hpp"
+#include "Binary.h"
 #include "Chipset/MMU.hpp"
 #include "Emulator.hpp"
 #include "Logger.hpp"
@@ -12,6 +13,7 @@
 #include "vibration.h"
 #include <ML620Ports.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -76,14 +78,20 @@ namespace casioemu {
 
 	class Keyboard : public Peripheral, public IKeyboardAutomation {
 		MMURegion region_ko_mask, region_ko, region_ki, region_input_mode, region_input_filter;
-		uint16_t keyboard_out, keyboard_out_mask;
-		uint8_t keyboard_in, input_mode, input_filter, keyboard_ghost[8], ki_ghost[8];
+		uint16_t keyboard_out{}, keyboard_out_mask{};
+		// Zeroed: Tick() latches input_filter on the first tick, before firmware sets it.
+		uint8_t keyboard_in{}, input_mode{}, input_filter{}, keyboard_ghost[8]{}, ki_ghost[8]{};
 		uint8_t keyboard_in_override{};
 		uint8_t keyboard_in_last, input_filter_last;
 
 		bool real_hardware;
+		bool minimum_press_filter = true;
+		mutable bool may_have_delayed_release = false;
+		std::atomic<bool> delayed_release_pending[BUTTON_SLOT_COUNT]{};
 		MMURegion region_ready_emu, region_ko_emu, region_ki_emu, region_pd_emu;
-		uint8_t keyboard_ready_emu, keyboard_out_emu, keyboard_in_emu, keyboard_pd_emu;
+		// These are serialized even in real-hardware mode, which never writes
+		// the emulator keyboard registers. Do not leak allocator contents into saves.
+		uint8_t keyboard_ready_emu{}, keyboard_out_emu{}, keyboard_in_emu{}, keyboard_pd_emu{};
 
 		int emu_ki_readcount, emu_ko_readcount;
 
@@ -126,6 +134,16 @@ namespace casioemu {
 		void Initialise();
 		void Reset();
 		void Tick();
+		uint64_t NextEventIn() const override;
+		void Advance(uint64_t ticks) override { if (NextEventIn() != NoEvent) Peripheral::Advance(ticks); }
+		void SaveTimingState(std::ostream& os) override {
+			Binary::Write(os, keyboard_in_last);
+			Binary::Write(os, input_filter_last);
+			if (!real_hardware) {
+				Binary::Write(os, emu_ki_readcount);
+				Binary::Write(os, emu_ko_readcount);
+			}
+		}
 		void Frame();
 		void UIEvent(SDL_Event& event);
 		void Uninitialise();
@@ -210,6 +228,9 @@ namespace casioemu {
 				}
 			}
 		}
+		void SetMinimumPressFilter(bool enabled) override {
+			minimum_press_filter = enabled;
+		}
 		void BindKeycode(int keycode, uint8_t code) override {
 			const int button_index = ButtonSlotForCode(code, emulator.hardware_id);
 			if (button_index >= 0 && button_index < static_cast<int>(std::size(buttons))) {
@@ -245,7 +266,6 @@ namespace casioemu {
 	void Keyboard::ExecuteDelayedRelease(size_t button_index) {
 		if (button_index >= std::size(buttons)) return;
 		auto& button = buttons[button_index];
-		button.releaseTimer = 0; // timer fired
 		button.releaseParam = nullptr;
 		if (button.pressed && !button.stuck) {
 			button.pressed = false;
@@ -258,6 +278,10 @@ namespace casioemu {
 				RecalculateEmuInput();
 			}
 		}
+		// Publish completion after the input changes. Pending wall-clock input
+		// keeps the event scheduler on ordinary ticks until this store is seen.
+		button.releaseTimer = 0;
+		delayed_release_pending[button_index].store(false);
 	}
 
 	bool Keyboard::TryReleaseButton(Button& button) {
@@ -266,14 +290,17 @@ namespace casioemu {
 		uint32_t now = SDL_GetTicks();
 		uint32_t elapsed = now - button.pressTime;
 		const uint32_t min_press_ms = MinimumPressDuration(emulator.hardware_id);
-		if (elapsed < min_press_ms) {
+		if (minimum_press_filter && elapsed < min_press_ms) {
 			if (button.releaseTimer != 0) {
 				return false; // Timer already running
 			}
 			size_t button_index = &button - buttons;
 			auto* param = new DelayedReleaseParam{this, button_index};
 			button.releaseParam = param;
+			may_have_delayed_release = true;
+			delayed_release_pending[button_index].store(true);
 			button.releaseTimer = SDL_AddTimer(min_press_ms - elapsed, DelayedReleaseCallback, param);
+			if (!button.releaseTimer) delayed_release_pending[button_index].store(false);
 			return false; // Not released yet
 		}
 
@@ -582,6 +609,7 @@ namespace casioemu {
 		p1 = false;
 		p146 = false;
 		input_mode = 0;
+		input_filter = 0;
 		keyboard_out = 0;
 		keyboard_out_mask = 0;
 		keyboard_in_last = 0xFF;
@@ -606,6 +634,26 @@ namespace casioemu {
 
 		if (!IsEpsFamily(emulator.hardware_id) && emulator.hardware_id != HW_TI_MULTI_VIEW)
 			RecalculateGhost();
+	}
+
+	uint64_t Keyboard::NextEventIn() const {
+		if (minimum_press_filter && may_have_delayed_release) {
+			for (const auto& pending : delayed_release_pending)
+				if (pending.load()) return 1;
+			may_have_delayed_release = false;
+		}
+		if (emulator.hardware_id == HW_TI_MULTI_VIEW || emulator.hardware_id == HW_TI_MATH_PRINT ||
+			IsEpsFamily(emulator.hardware_id)) return NoEvent;
+		if (factory_test) return keyboard_in == uint8_t(~0b00011000) ? NoEvent : 1;
+		if (keyboard_in_override) return keyboard_in == keyboard_in_override ? NoEvent : 1;
+		// Emulator keyboard: Tick re-raises EXI0INT while the ready status is
+		// above 1; once the request is latched and pending, that is a no-op.
+		if (!real_hardware) return keyboard_ready_emu > 1 && !emulator.chipset.MaskableRaiseIsIdle(EXI0INT) ? 1 : NoEvent;
+		if (input_filter_last != input_filter || keyboard_in_last != keyboard_in) return 1;
+		const auto mode = emulator.chipset.data_EXICON & 3;
+		if ((mode == 2 && (input_filter & keyboard_in)) ||
+			(mode == 3 && (input_filter & ~keyboard_in))) return 1;
+		return NoEvent;
 	}
 
 	void Keyboard::Tick() {
@@ -793,7 +841,7 @@ namespace casioemu {
 		DestroyButtonShapes();
 		for (auto& button : buttons) {
 			if (button.releaseTimer != 0) {
-				SDL_RemoveTimer(button.releaseTimer);
+				if (SDL_RemoveTimer(button.releaseTimer)) delayed_release_pending[&button - buttons].store(false);
 				button.releaseTimer = 0;
 				if (button.releaseParam) {
 					delete button.releaseParam;
@@ -928,7 +976,7 @@ namespace casioemu {
 	void Keyboard::PressButton(Button& button, bool stick, SDL_FingerID fingerId) {
 		button.pressTime = SDL_GetTicks();
 		if (button.releaseTimer != 0) {
-			SDL_RemoveTimer(button.releaseTimer);
+			if (SDL_RemoveTimer(button.releaseTimer)) delayed_release_pending[&button - buttons].store(false);
 			button.releaseTimer = 0;
 			if (button.releaseParam) {
 				delete button.releaseParam;

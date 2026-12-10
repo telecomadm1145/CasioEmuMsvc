@@ -170,6 +170,8 @@ Ui.InjectionFilePath=Ruta de inyección
 Ui.DisableVibration=Vibración desactivada
 Ui.LowPerformanceMode=Modo ahorro de energía
 Ui.LowPerformanceTooltip=Limita la tasa de fotogramas a 25 FPS para reducir el uso de CPU y batería
+Ui.EnableJit=CPU rápida (JIT)
+Ui.EnableJitTooltip=Compila el código de la calculadora a código nativo: menos uso de CPU y calor al calcular. Se desactiva al depurar.
 
 Rop.Input=Entrada de payload
 Rop.InputSize=Tamaño del payload

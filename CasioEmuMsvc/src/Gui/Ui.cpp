@@ -5,6 +5,7 @@
 #include "BitmapViewer.h"
 #include "CallAnalysis.h"
 #include "Chipset/Chipset.hpp"
+#include "Chipset/CPU.hpp"
 #include "Chipset/MMU.hpp"
 #include "CodeViewer.hpp"
 #include "Editors.h"
@@ -152,6 +153,12 @@ static ImGuiID RenderDockSpace(float reservedBottom) {
 }
 
 static void RenderDebuggerGuiWindows() {
+	if (!m_emu->chipset.epscpu && !m_emu->chipset.t4x) {
+		const std::lock_guard lock(m_emu->access_mx);
+		bool backtrace = false;
+		for (auto* win : windows) backtrace |= win->open && win->NeedsBacktrace();
+		m_emu->chipset.cpu.Debug().SetStackTracking(backtrace);
+	}
 #ifndef __ANDROID__
 	ImGuiID dockspace_id = RenderDockSpace(GetStatusBarHeight());
 #endif

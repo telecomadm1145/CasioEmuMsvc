@@ -211,7 +211,6 @@ set(PROJECT_INCLUDE_DIRS
     ${SOURCE_DIR}/Ext/cam
     ${SOURCE_DIR}/Gui
     ${SOURCE_DIR}/Gui/imgui
-    ${SOURCE_DIR}/JitU8
     ${SOURCE_DIR}/Rop
     ${SOURCE_DIR}/Peripheral
     ${SOURCE_DIR}/Plugin
@@ -236,6 +235,20 @@ file(GLOB MAIN_SOURCES_ROOT "${SOURCE_DIR}/*.cpp")
 file(GLOB MAIN_SOURCES_MINIZ "${MINIZ_DIR}/*.c")
 file(GLOB MAIN_SOURCES_TINYXML2 "${TINYXML2_DIR}/*.cpp")
 file(GLOB MAIN_SOURCES_CHIPSET CONFIGURE_DEPENDS "${SOURCE_DIR}/Chipset/*.cpp")
+# U8 JIT group development: build only U8JIT_DEV_GROUP's emitters and stubs
+# for the other groups, so groups can be developed in parallel in separate
+# build directories without one group's unfinished code breaking another's.
+set(U8JIT_DEV_GROUP "" CACHE STRING "Alu, Shift, Mem or Branch; empty builds every group")
+if(U8JIT_DEV_GROUP)
+    foreach(group Alu Shift Mem Branch)
+        if(NOT group STREQUAL U8JIT_DEV_GROUP)
+            list(REMOVE_ITEM MAIN_SOURCES_CHIPSET "${SOURCE_DIR}/Chipset/U8Jit${group}.cpp")
+            list(APPEND MAIN_SOURCES_CHIPSET "${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/jit_stubs/U8Jit${group}Stub.cpp")
+            list(REMOVE_ITEM MAIN_SOURCES_CHIPSET "${SOURCE_DIR}/Chipset/U8JitA64${group}.cpp")
+            list(APPEND MAIN_SOURCES_CHIPSET "${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/jit_stubs/U8JitA64${group}Stub.cpp")
+        endif()
+    endforeach()
+endif()
 file(GLOB MAIN_SOURCES_EPS6800_CORE "${SOURCE_DIR}/Chipset/EPS6800Core/*.c")
 file(GLOB MAIN_SOURCES_CRASH "${SOURCE_DIR}/CrashHandler/*.cpp")
 file(GLOB MAIN_SOURCES_EXT "${SOURCE_DIR}/Ext/*.cpp" "${SOURCE_DIR}/Ext/*.mm")
@@ -243,7 +256,6 @@ file(GLOB MAIN_SOURCES_EXT_CAM "${SOURCE_DIR}/Ext/cam/*.cc")
 file(GLOB MAIN_SOURCES_ROP "${SOURCE_DIR}/Rop/*.cpp")
 file(GLOB MAIN_SOURCES_GUI "${SOURCE_DIR}/Gui/*.cpp")
 file(GLOB MAIN_SOURCES_IMGUI "${SOURCE_DIR}/Gui/imgui/*.cpp")
-file(GLOB MAIN_SOURCES_JIT "${SOURCE_DIR}/JitU8/*.cpp")
 file(GLOB MAIN_SOURCES_PERIPHERAL CONFIGURE_DEPENDS "${SOURCE_DIR}/Peripheral/*.cpp")
 file(GLOB MAIN_SOURCES_PLUGIN "${SOURCE_DIR}/Plugin/*.cpp")
 file(GLOB MAIN_SOURCES_STARTUP CONFIGURE_DEPENDS "${SOURCE_DIR}/StartupUi/*.cpp")
@@ -305,7 +317,6 @@ else()
         ${MAIN_SOURCES_GUI}
         ${MAIN_SOURCES_ROP}
         ${MAIN_SOURCES_IMGUI}
-        ${MAIN_SOURCES_JIT}
         ${MAIN_SOURCES_PERIPHERAL}
         ${MAIN_SOURCES_PLUGIN}
         ${MAIN_SOURCES_STARTUP}
@@ -610,6 +621,84 @@ if(NOT WIN32 AND NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB AND NOT APPLE)
     if(BUILD_EXECUTABLE)
         target_link_options(${TARGET_NAME} PRIVATE "-static-libgcc" "-static-libstdc++")
     endif()
+endif()
+
+# Headless benchmark / trace tool (tools/headless). It compiles the same
+# sources as the desktop executable, minus its main(), so it is opt-in.
+option(CASIOEMU_BUILD_HEADLESS_TOOLS "Build the cemu_headless benchmark and trace tool" OFF)
+if(CASIOEMU_BUILD_HEADLESS_TOOLS AND BUILD_EXECUTABLE AND NOT CASIOEMU_WEB AND NOT ANDROID AND NOT IOS)
+    set(HEADLESS_SOURCES ${MAIN_SOURCES})
+    list(FILTER HEADLESS_SOURCES EXCLUDE REGEX "/casioemu\\.cpp$")
+    add_executable(cemu_headless
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/cemu_headless.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/core_checks.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/u8_checks.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/debug_checks.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/mmu_checks.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/jit_checks.cpp
+        ${HEADLESS_SOURCES}
+        "${monocypher_SOURCE_DIR}/src/monocypher.c"
+        "${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c"
+    )
+    target_include_directories(cemu_headless PRIVATE ${PROJECT_INCLUDE_DIRS})
+    target_include_directories(cemu_headless BEFORE PRIVATE "${ONLINE_GENERATED_DIR}")
+    target_include_directories(cemu_headless PRIVATE
+        "${monocypher_SOURCE_DIR}/src"
+        "${monocypher_SOURCE_DIR}/src/optional"
+        ${CMAKE_SOURCE_DIR}/discord-rpc/include
+    )
+    # No ram.dmp load/save: every run must start from the same state.
+    target_compile_definitions(cemu_headless PRIVATE ASMJIT_STATIC CASIOEMU_TICK_PROFILE CASIOEMU_DISABLE_RAM_IMAGE CASIOEMU_DETERMINISTIC_HEADLESS)
+    target_link_libraries(cemu_headless PRIVATE
+        SDL2::SDL2
+        SDL2_image::SDL2_image-static
+        asmjit::asmjit
+        CURL::libcurl
+        discord-rpc
+        sentry::sentry
+    )
+    if(WIN32)
+        target_compile_definitions(cemu_headless PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(cemu_headless PRIVATE winmm dwmapi dbghelp imm32 crypt32 bcrypt ws2_32)
+    elseif(APPLE)
+        target_link_libraries(cemu_headless PRIVATE -lpthread -ldl -lm ${APPKIT_FRAMEWORK} ${SECURITY_FRAMEWORK})
+    else()
+        target_link_libraries(cemu_headless PRIVATE -lpthread -ldl -lrt -lm)
+        if(TARGET PkgConfig::LIBSECRET)
+            target_link_libraries(cemu_headless PRIVATE PkgConfig::LIBSECRET)
+            target_compile_definitions(cemu_headless PRIVATE CASIOEMU_HAS_LIBSECRET=1)
+        endif()
+    endif()
+    if(MSVC)
+        target_compile_options(cemu_headless PRIVATE /utf-8 /Zm200 /bigobj)
+    endif()
+endif()
+
+# The same tool as an Android command-line executable, run through adb shell
+# (differential checks and benchmarks of the AArch64 JIT on a device). It
+# links like the app library: no curl, Discord or Sentry.
+if(CASIOEMU_BUILD_HEADLESS_TOOLS AND ANDROID)
+    set(HEADLESS_SOURCES ${MAIN_SOURCES})
+    list(FILTER HEADLESS_SOURCES EXCLUDE REGEX "/casioemu\\.cpp$")
+    add_executable(cemu_headless
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/cemu_headless.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/core_checks.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/u8_checks.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/debug_checks.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/mmu_checks.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/jit_checks.cpp
+        ${HEADLESS_SOURCES}
+        "${monocypher_SOURCE_DIR}/src/monocypher.c"
+        "${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c"
+    )
+    target_include_directories(cemu_headless PRIVATE ${PROJECT_INCLUDE_DIRS})
+    target_include_directories(cemu_headless BEFORE PRIVATE "${ONLINE_GENERATED_DIR}")
+    target_include_directories(cemu_headless PRIVATE
+        "${monocypher_SOURCE_DIR}/src"
+        "${monocypher_SOURCE_DIR}/src/optional"
+    )
+    target_compile_definitions(cemu_headless PRIVATE ASMJIT_STATIC CASIOEMU_TICK_PROFILE CASIOEMU_DISABLE_RAM_IMAGE CASIOEMU_DETERMINISTIC_HEADLESS)
+    target_link_libraries(cemu_headless PRIVATE SDL2::SDL2 SDL2_image::SDL2_image asmjit::asmjit log mediandk)
 endif()
 
 if(NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)

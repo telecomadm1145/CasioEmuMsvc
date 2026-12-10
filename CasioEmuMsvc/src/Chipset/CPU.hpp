@@ -2,6 +2,8 @@
 #include "Binary.h"
 #include "Config.hpp"
 #include "Logger.hpp"
+#include "U8State.hpp"
+#include "U8Debug.hpp"
 
 namespace casioemu {
 	class Emulator;
@@ -122,7 +124,7 @@ namespace casioemu {
 		reg16_t reg_sp, reg_ea;
 		reg8_t reg_dsr;
 
-		uint8_t impl_last_dsr;
+		uint8_t impl_last_dsr = 0;
 
 		uint8_t dsr_mask;
 
@@ -133,6 +135,18 @@ namespace casioemu {
 		void SetMemoryModel(MemoryModel memory_model);
 		void SetCPUModel(CPUModel cpu_model);
 		void Next();
+		// Jit runs compiled blocks inside CPU batches (Chipset::RunCpuBatch) and
+		// the predecoded interpreter everywhere else.
+		enum class Interpreter { Reference, Predecoded, Jit };
+		void SetInterpreter(Interpreter value) { interpreter = value; }
+		Interpreter GetInterpreter() const { return interpreter; }
+		// Instruction-boundary CPU transfer only; the caller holds access_mx.
+		// These omit the debug stack and machine/peripheral scheduling state.
+		U8State CaptureState() const;
+		void RestoreState(const U8State& state);
+		static size_t OpcodeSourceCount();
+		U8Debug& Debug() { return debug; }
+		void CompleteInstruction(uint32_t pc_before);
 		void Reset();
 		void Raise(size_t exception_level, size_t index);
 		void CorruptByDSR();
@@ -277,5 +291,12 @@ namespace casioemu {
 		// * Undocumented Instructions
 		void OP_ICESWI();
 		void OP_RTICE();
+
+	private:
+		void NextReference();
+		void NextPredecoded();
+		// Appended so existing public register offsets stay unchanged.
+		Interpreter interpreter = Interpreter::Reference;
+		U8Debug debug{*this, emulator};
 	};
 } // namespace casioemu

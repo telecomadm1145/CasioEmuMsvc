@@ -169,6 +169,8 @@ Ui.InjectionFilePath=注入文件路径
 Ui.DisableVibration=禁用振动
 Ui.LowPerformanceMode=低性能模式
 Ui.LowPerformanceTooltip=限制帧率至 ~25 FPS 以降低 CPU 占用
+Ui.EnableJit=CPU 加速 (JIT)
+Ui.EnableJitTooltip=把计算器程序编译成本机代码，计算时 CPU 占用更低、发热更少。调试时自动停用。
 
 Rop.Input=输入
 Rop.InputSize=输入大小

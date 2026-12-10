@@ -1,6 +1,8 @@
 #include "BatteryBackedRAM.hpp"
 #include "Emulator.hpp"
 #include "MMURegion.hpp"
+#include "Chipset/Chipset.hpp"
+#include "Chipset/MMU.hpp"
 #include "Peripheral.hpp"
 #include "Ui.hpp"
 #include <Models.h>
@@ -139,6 +141,11 @@ namespace casioemu {
 				[](MMURegion* r, size_t o, uint8_t d) { static_cast<uint8_t*>(r->userdata)[o - r->base] = d; },
 				emulator);
 		}
+
+		// All RAM windows are plain buffers indexed from the region base.
+		for (auto* ram_region : {&region, &region_2, &region_5})
+			if (ram_region->setup_done)
+				emulator.chipset.mmu.SetDirectAccess(ram_region, ram_region->base, true);
 
 #ifndef CASIOEMU_DISABLE_RAM_IMAGE
 		if (emulator.hardware_id != HW_SOLARII)
