@@ -114,6 +114,11 @@ add_subdirectory(SDL_image)
 if(NOT ANDROID AND NOT IOS)
     set(BUILD_EXAMPLES OFF CACHE BOOL "Disable discord-rpc examples" FORCE)
     add_subdirectory(discord-rpc)
+    # discord-rpc turns on LTO for Release; GNU ld cannot read the resulting bitcode
+    # archive when clang links the app on Linux.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET discord-rpc)
+        set_property(TARGET discord-rpc PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE FALSE)
+    endif()
 endif()
 
 # Your game and its CMakeLists.txt are in a subfolder named "src"
