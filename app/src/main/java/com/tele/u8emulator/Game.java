@@ -58,10 +58,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
-// import io.sentry.Sentry; // Not imported: no `io.sentry:sentry-android` dependency
-// is declared in app/build.gradle's dependencies{} block, and the Sentry Gradle
-// plugin itself is commented out there too, so this import fails to resolve as-is.
-// Re-enable both together (plugin + dependency) before uncommenting this.
+import io.sentry.Sentry;
 import org.json.JSONObject;
 public class Game extends SDLActivity {
     private static final String TAG = "Game";
