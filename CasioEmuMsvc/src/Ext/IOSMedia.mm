@@ -235,4 +235,36 @@ extern "C" int iosHttpGet(const char* url, int timeoutSeconds, std::string* body
     return status;
 }
 
+extern "C" int iosHttpPost(const char* url, const char* contentType, const char* sentryAuth,
+                           const char* body, size_t length, int timeoutSeconds) {
+    if (!url || !body) return -1;
+    NSURL* nsUrl = [NSURL URLWithString:[NSString stringWithUTF8String:url]];
+    if (!nsUrl) return -1;
+    const NSTimeInterval timeout = timeoutSeconds > 0 ? timeoutSeconds : 10;
+
+    NSMutableURLRequest* request = [NSMutableURLRequest requestWithURL:nsUrl
+                                                           cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                       timeoutInterval:timeout];
+    request.HTTPMethod = @"POST";
+    request.HTTPBody = [NSData dataWithBytes:body length:length];
+    if (contentType) [request setValue:[NSString stringWithUTF8String:contentType] forHTTPHeaderField:@"Content-Type"];
+    if (sentryAuth) [request setValue:[NSString stringWithUTF8String:sentryAuth] forHTTPHeaderField:@"X-Sentry-Auth"];
+
+    __block int status = -1;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    NSURLSessionDataTask* task = [[NSURLSession sharedSession] dataTaskWithRequest:request
+        completionHandler:^(NSData* _Nullable data, NSURLResponse* _Nullable response, NSError* _Nullable error) {
+            if (!error && [response isKindOfClass:[NSHTTPURLResponse class]]) {
+                status = (int)((NSHTTPURLResponse*)response).statusCode;
+            }
+            dispatch_semaphore_signal(done);
+        }];
+    [task resume];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout + 2) * NSEC_PER_SEC)) != 0) {
+        [task cancel];
+        return -1;
+    }
+    return status;
+}
+
 #endif // TARGET_OS_IPHONE

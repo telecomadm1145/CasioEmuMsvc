@@ -3,6 +3,7 @@
 // (MediaStore screenshot save, clipboard copy, MediaCodec MP4 recording).
 // Implemented in IOSMedia.mm (Objective-C++, ARC). Pixel data is RGBA, byte order R,G,B,A.
 #include <cstdint>
+#include <cstddef>
 #include <string>
 
 extern "C" {
@@ -23,4 +24,10 @@ bool iosVideoWriterFinish(void* writer);
 // Returns the HTTP status code, or -1 on network error / timeout / response larger than 1 MB.
 // The response body is stored in *body.
 int iosHttpGet(const char* url, int timeoutSeconds, std::string* body);
+
+// Blocking HTTPS POST through NSURLSession (worker thread only). Sends `body` with the given
+// Content-Type; `sentryAuth` (may be null) is sent as the X-Sentry-Auth header. Used by the
+// Sentry transport. Returns the HTTP status code, or -1 on network error / timeout.
+int iosHttpPost(const char* url, const char* contentType, const char* sentryAuth,
+                const char* body, size_t length, int timeoutSeconds);
 }

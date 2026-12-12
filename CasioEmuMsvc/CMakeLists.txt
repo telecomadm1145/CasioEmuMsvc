@@ -211,11 +211,18 @@ else()
     message(STATUS "Web/Mobile build: skipping AsmJit")
 endif()
 
-if(NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
+if(NOT ANDROID AND NOT CASIOEMU_WEB)
     set(SENTRY_BUILD_SHARED_LIBS OFF CACHE BOOL "Disable Sentry shared lib" FORCE)
     set(SENTRY_BUILD_RUNTIMESTATIC ${BUILD_EXECUTABLE} CACHE BOOL "Static runtime for Sentry (MSVC /MT)" FORCE)
     set(SENTRY_BUILD_TESTS OFF CACHE BOOL "Disable Sentry tests" FORCE)
     set(SENTRY_BUILD_EXAMPLES OFF CACHE BOOL "Disable Sentry examples" FORCE)
+    if(IOS)
+        # No crashpad/breakpad on iOS: use the in-process backend. sentry-native has no
+        # HTTP transport for iOS either, so the app registers its own NSURLSession
+        # transport (see casioemu.cpp / iosHttpPost in Ext/IOSMedia.mm).
+        set(SENTRY_BACKEND inproc CACHE STRING "Sentry backend on iOS" FORCE)
+        set(SENTRY_TRANSPORT none CACHE STRING "Sentry transport on iOS" FORCE)
+    endif()
     add_subdirectory(${CMAKE_SOURCE_DIR}/sentry-native sentry-native-build)
 endif()
 
@@ -593,9 +600,9 @@ if(NOT CASIOEMU_WEB)
 endif()
 
 if(CASIOEMU_WEB OR IOS)
-    target_compile_definitions(${TARGET_NAME} PRIVATE DISABLE_SENTRY ASMJIT_NO_JIT)
+    target_compile_definitions(${TARGET_NAME} PRIVATE ASMJIT_NO_JIT)
     if(CASIOEMU_WEB)
-        target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_WEB)
+        target_compile_definitions(${TARGET_NAME} PRIVATE DISABLE_SENTRY CASIOEMU_WEB)
     endif()
     if(IOS)
         target_compile_definitions(${TARGET_NAME} PRIVATE __IOS__)
@@ -856,6 +863,10 @@ endif()
 if(NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
     target_include_directories(${TARGET_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/discord-rpc/include)
     target_link_libraries(${TARGET_NAME} PRIVATE discord-rpc sentry::sentry)
+endif()
+
+if(IOS)
+    target_link_libraries(${TARGET_NAME} PRIVATE sentry::sentry)
 endif()
 
 file(GLOB LOCALE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.lc")

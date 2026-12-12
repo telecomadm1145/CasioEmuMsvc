@@ -48,6 +48,41 @@
 #endif
 #ifdef ENABLE_SENTRY
 #include <sentry.h>
+#define CASIOEMU_SENTRY_DSN "https://335230bc5e18c7b25464556638c4cfdc@o4510804732018688.ingest.us.sentry.io/4510805048950784"
+#endif
+#if defined(ENABLE_SENTRY) && defined(__IOS__)
+#include "Ext/IOSMedia.h"
+#include <string>
+#include <thread>
+
+namespace {
+// sentry-native has no HTTP transport for iOS, so envelopes are POSTed with NSURLSession.
+void IosSentrySend(sentry_envelope_t* envelope, void*) {
+	size_t size = 0;
+	char* data = sentry_envelope_serialize(envelope, &size);
+	sentry_envelope_free(envelope);
+	if (!data) return;
+	std::string body(data, size);
+	sentry_free(data);
+
+	// DSN format: https://<key>@<host>/<project>
+	const std::string dsn = CASIOEMU_SENTRY_DSN;
+	const size_t scheme = dsn.find("://");
+	const size_t at = dsn.find('@', scheme == std::string::npos ? 0 : scheme + 3);
+	const size_t slash = at == std::string::npos ? std::string::npos : dsn.find('/', at);
+	if (scheme == std::string::npos || at == std::string::npos || slash == std::string::npos) return;
+	const std::string key = dsn.substr(scheme + 3, at - (scheme + 3));
+	const std::string host = dsn.substr(at + 1, slash - (at + 1));
+	const std::string project = dsn.substr(slash + 1);
+	const std::string url = dsn.substr(0, scheme) + "://" + host + "/api/" + project + "/envelope/";
+	const std::string auth = "Sentry sentry_version=7, sentry_client=casioemu-ios/1.0, sentry_key=" + key;
+
+	// Never block the caller (sentry_init sends leftovers from a previous crash).
+	std::thread([url, auth, body = std::move(body)]() {
+		iosHttpPost(url.c_str(), "application/x-sentry-envelope", auth.c_str(), body.data(), body.size(), 10);
+	}).detach();
+}
+} // namespace
 #endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -270,12 +305,22 @@ int main(int argc, char* argv[]) {
 #endif //  _WIN32
 #ifdef ENABLE_SENTRY
 	sentry_options_t* options = sentry_options_new();
-	sentry_options_set_dsn(options, "https://335230bc5e18c7b25464556638c4cfdc@o4510804732018688.ingest.us.sentry.io/4510805048950784");
+	sentry_options_set_dsn(options, CASIOEMU_SENTRY_DSN);
 	// This is also the default-path. For further information and recommendations:
 	// https://docs.sentry.io/platforms/native/configuration/options/#database-path
 	sentry_options_set_database_path(options, ".sentry");
 	sentry_options_set_release(options, "CasioEmuMsvc@" EMULATOR_VERSION);
 	sentry_options_set_debug(options, 1);
+#ifdef __IOS__
+	// The working directory is read-only here (the chdir to Documents happens later), so keep
+	// the crash database in the app's Caches directory.
+	std::string iosSentryDb;
+	if (const char* home = getenv("HOME")) {
+		iosSentryDb = std::string(home) + "/Library/Caches/.sentry";
+		sentry_options_set_database_path(options, iosSentryDb.c_str());
+	}
+	sentry_options_set_transport(options, sentry_transport_new(IosSentrySend));
+#endif
 #ifdef _WIN32
 	ConfigureSentryCrashHandler(options);
 #endif
