@@ -1,4 +1,28 @@
-﻿#pragma once
+#pragma once
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+
+#if TARGET_OS_IPHONE
+    #ifndef IOS
+    #define IOS
+    #endif
+    #ifndef __IOS__
+    #define __IOS__
+    #endif
+#elif TARGET_OS_MAC
+    #define MACOS
+#endif
+#endif
+
+// Touch-first platforms (Android + iOS). Use this instead of checking __ANDROID__
+// alone when something is about the touch/mobile UI rather than Android internals.
+#if defined(__ANDROID__) || defined(__IOS__)
+    #ifndef CASIOEMU_MOBILE
+    #define CASIOEMU_MOBILE 1
+    #endif
+#endif
+
 #include "Containers/ConcurrentObject.h"
 #include <cstdint>
 #include <cstdio>
@@ -56,7 +80,7 @@
 #endif 
 
 // #define SINGLE_WINDOW
-#if !defined(SINGLE_WINDOW) && defined(__ANDROID__)
+#if !defined(SINGLE_WINDOW) && (defined(__ANDROID__) || defined(__IOS__))
 #define SINGLE_WINDOW
 #endif
 

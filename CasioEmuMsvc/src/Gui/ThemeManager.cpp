@@ -26,6 +26,10 @@
 using namespace material_color_utilities;
 #endif
 
+#ifdef __IOS__
+#include "Ext/IOSNativeBridge.h"
+#endif
+
 namespace {
 #ifdef CASIOEMU_CORE_WEB
 constexpr const char* kThemeSettingsPath = "/persist/theme.bin";
@@ -254,6 +258,19 @@ void ThemeManager::UpdateUIScale() {
 	ImGuiIO& io = ImGui::GetIO();
 	windowWidth = io.DisplaySize.x;
 	windowHeight = io.DisplaySize.y;
+
+#ifdef __IOS__
+	// Trừ safe area insets để layout không bị che bởi notch/Dynamic Island/home indicator
+	safeTop    = getSafeTop();
+	safeBottom = getSafeBottom();
+	safeLeft   = getSafeLeft();
+	safeRight  = getSafeRight();
+	windowWidth  -= (safeLeft + safeRight);
+	windowHeight -= (safeTop  + safeBottom);
+#else
+	safeTop = safeBottom = safeLeft = safeRight = 0.0f;
+#endif
+
 	aspectRatio = windowWidth / windowHeight;
 
 	float densityDpi = GetDensityDpi();
@@ -383,8 +400,8 @@ void ThemeManager::ApplyDefaultTheme() {
 	style.Colors[ImGuiCol_TabUnfocused] = ImVec4(0.08f, 0.10f, 0.15f, 1.0f);
 	style.Colors[ImGuiCol_TabUnfocusedActive] = ImVec4(0.12f, 0.16f, 0.26f, 1.0f);
 
-#ifdef __ANDROID__
-	style.ScaleAllSizes(3.0f);
+#if defined(__ANDROID__) || defined(__IOS__)
+	style.ScaleAllSizes(2.0f);
 #endif
 }
 

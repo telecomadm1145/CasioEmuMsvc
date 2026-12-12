@@ -3,7 +3,18 @@ cmake_minimum_required(VERSION 3.10...3.22)
 project(CasioEmuMsvc)
 include(FetchContent)
 #set(CMAKE_MESSAGE_LOG_LEVEL NOTICE)
+set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
+
+set(HAVE_ITOA 0 CACHE BOOL "" FORCE)
+set(HAVE_UI64TOA 0 CACHE BOOL "" FORCE)
+set(HAVE_I64TOA 0 CACHE BOOL "" FORCE)
+
+if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU" AND NOT MSVC)
+    add_compile_options(-Wno-error=implicit-function-declaration)
+endif()
+
+add_definitions(-D_GNU_SOURCE)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 option(CASIOEMU_WEB "Build the Emscripten/WebAssembly version" OFF)
 option(CASIOEMU_CORE_WEB "Build the Emscripten/WebAssembly core API" OFF)
@@ -16,6 +27,15 @@ endif()
 if(EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     set(CASIOEMU_WEB ON CACHE BOOL "Build the Emscripten/WebAssembly version" FORCE)
     set(BUILD_EXECUTABLE ON CACHE BOOL "Web builds produce an executable html/js/wasm bundle" FORCE)
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(IOS TRUE)
+endif()
+
+if(IOS)
+    # Code signing handled per-target after the target is created below
+    set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO")
 endif()
 
 #set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fms-extensions")
@@ -172,7 +192,7 @@ set(ASMJIT_STATIC ON CACHE BOOL "Build AsmJit as a static library")
 set(ASMJIT_BUILD_TEST OFF CACHE BOOL "Disable AsmJit tests")
 set(ASMJIT_BUILD_EXAMPLES OFF CACHE BOOL "Disable AsmJit examples")
 
-if(NOT CASIOEMU_WEB)
+if(NOT CASIOEMU_WEB AND NOT IOS)
     message(STATUS "Attempting to add subdirectory: ${ASMJIT_DIR}")
     if(EXISTS "${ASMJIT_DIR}/CMakeLists.txt")
         message(STATUS "Found ${ASMJIT_DIR}/CMakeLists.txt")
@@ -188,14 +208,21 @@ if(NOT CASIOEMU_WEB)
         message(WARNING "Target asmjit::asmjit NOT FOUND after add_subdirectory")
     endif()
 else()
-    message(STATUS "Web build: skipping AsmJit; the browser target uses the interpreter")
+    message(STATUS "Web/Mobile build: skipping AsmJit")
 endif()
 
-if(NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
+if(NOT ANDROID AND NOT CASIOEMU_WEB)
     set(SENTRY_BUILD_SHARED_LIBS OFF CACHE BOOL "Disable Sentry shared lib" FORCE)
     set(SENTRY_BUILD_RUNTIMESTATIC ${BUILD_EXECUTABLE} CACHE BOOL "Static runtime for Sentry (MSVC /MT)" FORCE)
     set(SENTRY_BUILD_TESTS OFF CACHE BOOL "Disable Sentry tests" FORCE)
     set(SENTRY_BUILD_EXAMPLES OFF CACHE BOOL "Disable Sentry examples" FORCE)
+    if(IOS)
+        # No crashpad/breakpad on iOS: use the in-process backend. sentry-native has no
+        # HTTP transport for iOS either, so the app registers its own NSURLSession
+        # transport (see casioemu.cpp / iosHttpPost in Ext/IOSMedia.mm).
+        set(SENTRY_BACKEND inproc CACHE STRING "Sentry backend on iOS" FORCE)
+        set(SENTRY_TRANSPORT none CACHE STRING "Sentry transport on iOS" FORCE)
+    endif()
     add_subdirectory(${CMAKE_SOURCE_DIR}/sentry-native sentry-native-build)
 endif()
 
@@ -238,16 +265,27 @@ file(GLOB MAIN_SOURCES_TINYXML2 "${TINYXML2_DIR}/*.cpp")
 file(GLOB MAIN_SOURCES_CHIPSET CONFIGURE_DEPENDS "${SOURCE_DIR}/Chipset/*.cpp")
 file(GLOB MAIN_SOURCES_EPS6800_CORE "${SOURCE_DIR}/Chipset/EPS6800Core/*.c")
 file(GLOB MAIN_SOURCES_CRASH "${SOURCE_DIR}/CrashHandler/*.cpp")
-file(GLOB MAIN_SOURCES_EXT "${SOURCE_DIR}/Ext/*.cpp" "${SOURCE_DIR}/Ext/*.mm")
+file(GLOB MAIN_SOURCES_EXT "${SOURCE_DIR}/Ext/*.cpp")
 file(GLOB MAIN_SOURCES_EXT_CAM "${SOURCE_DIR}/Ext/cam/*.cc")
 file(GLOB MAIN_SOURCES_ROP "${SOURCE_DIR}/Rop/*.cpp")
 file(GLOB MAIN_SOURCES_GUI "${SOURCE_DIR}/Gui/*.cpp")
 file(GLOB MAIN_SOURCES_IMGUI "${SOURCE_DIR}/Gui/imgui/*.cpp")
 file(GLOB MAIN_SOURCES_JIT "${SOURCE_DIR}/JitU8/*.cpp")
+# AsmJit is not built on iOS/Web (no JIT allowed on iOS, add_subdirectory(asmjit) is skipped),
+# so JitU8.cpp cannot find <asmjit/core.h>. It has no users outside its own file; drop it there.
+if(IOS OR CASIOEMU_WEB)
+    set(MAIN_SOURCES_JIT "")
+endif()
 file(GLOB MAIN_SOURCES_PERIPHERAL CONFIGURE_DEPENDS "${SOURCE_DIR}/Peripheral/*.cpp")
 file(GLOB MAIN_SOURCES_PLUGIN "${SOURCE_DIR}/Plugin/*.cpp")
 file(GLOB MAIN_SOURCES_STARTUP CONFIGURE_DEPENDS "${SOURCE_DIR}/StartupUi/*.cpp")
 file(GLOB MAIN_SOURCES_WEB "${SOURCE_DIR}/Web/*.cpp")
+file(GLOB MAIN_SOURCES_EXT_MM "${SOURCE_DIR}/Ext/*.mm")
+# SysDialog.mm is stale: SysDialog.cpp already implements the same
+# SystemDialogs:: functions under #ifdef __APPLE__ (compiled as
+# Objective-C++ via COMPILE_FLAGS "-x objective-c++"). Keeping both caused
+# "duplicate symbol" errors at macOS link time.
+list(FILTER MAIN_SOURCES_EXT_MM EXCLUDE REGEX "SysDialog\\.mm$")
 
 if(CASIOEMU_WEB)
     list(FILTER MAIN_SOURCES_ROOT EXCLUDE REGEX "casioemu\\.cpp$")
@@ -269,6 +307,8 @@ if(CASIOEMU_WEB)
         ${MAIN_SOURCES_PERIPHERAL}
         ${MAIN_SOURCES_WEB}
     )
+    # .mm (Objective-C++) sources never belong in the Web build: Emscripten
+    # has no Apple SDK, so TargetConditionals.h and friends do not exist.
     if(CASIOEMU_CORE_WEB)
         list(APPEND MAIN_SOURCES
             ${MAIN_SOURCES_IMGUI}
@@ -294,6 +334,35 @@ if(CASIOEMU_WEB)
         )
     endif()
 else()
+    # .mm (Objective-C++) files only compile on Apple platforms (iOS/macOS)
+    if(APPLE)
+        set(APPLE_MM_SOURCES ${MAIN_SOURCES_EXT_MM})
+    else()
+        set(APPLE_MM_SOURCES "")
+    endif()
+    if(IOS)
+        # SysDialog.cpp needs to be compiled as Objective-C++ on iOS (it
+        # imports UIKit under __APPLE__/TARGET_OS_IPHONE). Two different
+        # CMake mechanisms for forcing that on a .cpp file under the Xcode
+        # generator -- COMPILE_FLAGS "-x objective-c++" and
+        # XCODE_EXPLICIT_FILE_TYPE "sourcecode.cpp.objcpp" -- have both been
+        # tried here and neither is honored by this generator/Xcode version:
+        # the actual compile invocation still shows up as `-x c++` /
+        # `... c++ com.apple.compilers.llvm.clang...` and Foundation/UIKit's
+        # Objective-C headers fail to parse (@class/@protocol syntax errors).
+        # The only mechanism that reliably works is the file *extension*,
+        # which Xcode uses to pick the compiler language before any CMake
+        # source property is applied. So for iOS we copy SysDialog.cpp to a
+        # generated .mm file at configure time and build that copy instead.
+        set(SYSDIALOG_IOS_MM "${CMAKE_CURRENT_BINARY_DIR}/generated/SysDialog.mm")
+        configure_file(
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/Ext/SysDialog.cpp"
+            "${SYSDIALOG_IOS_MM}"
+            COPYONLY
+        )
+        list(FILTER MAIN_SOURCES_EXT EXCLUDE REGEX "SysDialog\\.cpp$")
+        list(APPEND APPLE_MM_SOURCES "${SYSDIALOG_IOS_MM}")
+    endif()
     set(MAIN_SOURCES
         ${MAIN_SOURCES_ROOT}
         ${MAIN_SOURCES_MINIZ}
@@ -302,6 +371,7 @@ else()
         ${MAIN_SOURCES_CRASH}
         ${MAIN_SOURCES_EXT}
         ${MAIN_SOURCES_EXT_CAM}
+        ${APPLE_MM_SOURCES}
         ${MAIN_SOURCES_GUI}
         ${MAIN_SOURCES_ROP}
         ${MAIN_SOURCES_IMGUI}
@@ -318,39 +388,173 @@ list(APPEND MAIN_SOURCES ${MAIN_SOURCES_EPS6800_CORE})
 
 if(BUILD_EXECUTABLE)
     message(STATUS "Building executable")
-    if(CASIOEMU_CORE_WEB)
-        set(TARGET_NAME "CasioEmuCore")
-    elseif(CASIOEMU_WEB)
-        set(TARGET_NAME "CasioEmuWeb")
-    else()
-        set(TARGET_NAME "CasioEmuMsvc")
-    endif()
-    
-    if(WIN32)
-        set(WIN_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/Resource.rc)
+    set(TARGET_NAME "CasioEmuMsvc")
+    if(NOT MAIN_SOURCES)
+        message(FATAL_ERROR "MAIN_SOURCES is EMPTY on this platform 💀")
     endif()
 
     if(APPLE)
-        set(MAC_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/icon.icns)
-        set_source_files_properties(${MAC_RESOURCES} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
-        add_executable(${TARGET_NAME} MACOSX_BUNDLE ${MAIN_SOURCES} ${WIN_RESOURCES} ${MAC_RESOURCES})
-        set_target_properties(${TARGET_NAME} PROPERTIES
-            MACOSX_BUNDLE_INFO_STRING "Casio nX-U8/100 & nX-U16/100 Emulator"
-            MACOSX_BUNDLE_BUNDLE_NAME "CasioEmuMsvc"
-            MACOSX_BUNDLE_IDENTIFIER "com.telecomadm1145.casioemumsvc"
-            MACOSX_BUNDLE_GUI_IDENTIFIER "com.telecomadm1145.casioemumsvc"
-            MACOSX_BUNDLE_BUNDLE_VERSION "1.0.0"
-            MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0.0"
-            MACOSX_BUNDLE_COPYRIGHT "Copyright (C) 2024-2026 telecomadm1145"
-            MACOSX_BUNDLE_ICON_FILE "icon.icns"
-        )
+        set(TARGET_NAME "CasioEmuMsvc")
+    
+        if(IOS)
+            # 1. Copy PNG icon trực tiếp vào bundle (không dùng xcassets)
+            set(IOS_ICON_DIR "${CMAKE_SOURCE_DIR}/iOSresources/Assets.xcassets/AppIcon.appiconset")
+            set(IOS_ICON_FILES
+                "${IOS_ICON_DIR}/180.png"
+                "${IOS_ICON_DIR}/120.png"
+                "${IOS_ICON_DIR}/87.png"
+                "${IOS_ICON_DIR}/80.png"
+                "${IOS_ICON_DIR}/60.png"
+                "${IOS_ICON_DIR}/58.png"
+                "${IOS_ICON_DIR}/40.png"
+                "${IOS_ICON_DIR}/29.png"
+                "${IOS_ICON_DIR}/20.png"
+                "${IOS_ICON_DIR}/1024.png"
+            )
+            set_source_files_properties(${IOS_ICON_FILES} PROPERTIES
+                MACOSX_PACKAGE_LOCATION "Resources"
+            )
+
+            # 2. Cấu hình LaunchScreen
+            set(LAUNCH_SCREEN ${CMAKE_SOURCE_DIR}/MacResources/LaunchScreen.storyboard)
+            set_source_files_properties(${LAUNCH_SCREEN} PROPERTIES
+                MACOSX_PACKAGE_LOCATION "Resources"
+            )
+
+            # Kiểm tra khẩn cấp xem MAIN_SOURCES có bị trống do filter trước đó không
+            if(NOT MAIN_SOURCES)
+                message(FATAL_ERROR "MAIN_SOURCES is empty before creating iOS executable!")
+            endif()
+
+            # 2b. GUI shell riêng cho iOS (không dùng chung code cửa sổ desktop) —
+            # port từ app/src/main/java/com/tele/u8emulator/Game.java
+            set(IOS_GUI_DIR "${CMAKE_SOURCE_DIR}/iOSresources/Sources")
+            set(IOS_GUI_SOURCES
+                "${IOS_GUI_DIR}/game_controller_core.cpp"
+                "${IOS_GUI_DIR}/GameViewController.mm"
+            )
+            set(IOS_GUI_HEADERS
+                "${IOS_GUI_DIR}/game_controller_core.hpp"
+                "${IOS_GUI_DIR}/GameViewController.h"
+            )
+            # .mm cần Objective-C ARC bật riêng (không áp dụng cho các file .cpp/.mm khác)
+            set_source_files_properties(${IOS_GUI_DIR}/GameViewController.mm PROPERTIES
+                COMPILE_FLAGS "-fobjc-arc"
+            )
+            # IOSMedia.mm keeps AVFoundation objects in a C++ struct: it needs ARC too
+            set_source_files_properties("${SOURCE_DIR}/Ext/IOSMedia.mm" PROPERTIES
+                COMPILE_FLAGS "-fobjc-arc"
+            )
+
+            # 3. Tạo executable với icon PNG trực tiếp
+            add_executable(${TARGET_NAME}
+                MACOSX_BUNDLE
+                ${MAIN_SOURCES}
+                ${IOS_GUI_SOURCES}
+                ${IOS_GUI_HEADERS}
+                ${IOS_ICON_FILES}
+                ${LAUNCH_SCREEN}
+            )
+
+            target_include_directories(${TARGET_NAME} PRIVATE ${IOS_GUI_DIR})
+
+            # 4. Deployment target
+            set_target_properties(${TARGET_NAME} PROPERTIES
+                XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET "14.0"
+            )
+
+            # 5. Framework UIKit cần cho GameViewController.mm (UNUserNotifications, Photos)
+            target_link_libraries(${TARGET_NAME} PRIVATE
+                "-framework UIKit"
+                "-framework UserNotifications"
+                "-framework Photos"
+                "-framework CoreGraphics"
+            )
+    
+        else()
+            # Cấu hình giữ nguyên cho macOS
+            set(APP_ICON ${CMAKE_SOURCE_DIR}/MacResources/AppIcon.icns)
+            set_source_files_properties(${APP_ICON} PROPERTIES
+                MACOSX_PACKAGE_LOCATION "Resources"
+            )
+            set(LAUNCH_SCREEN ${CMAKE_SOURCE_DIR}/MacResources/LaunchScreen.storyboard)
+            set_source_files_properties(${LAUNCH_SCREEN} PROPERTIES
+                MACOSX_PACKAGE_LOCATION "Resources"
+            )
+    
+            add_executable(${TARGET_NAME}
+                MACOSX_BUNDLE
+                ${MAIN_SOURCES}
+                ${APP_ICON}
+                ${LAUNCH_SCREEN}
+            )
+        endif()
+
+
+
     else()
-        add_executable(${TARGET_NAME} ${MAIN_SOURCES} ${WIN_RESOURCES})
+        if(CASIOEMU_CORE_WEB)
+            set(TARGET_NAME "CasioEmuCore")
+        elseif(CASIOEMU_WEB)
+            set(TARGET_NAME "CasioEmuWeb")
+        
+
+        elseif(WIN32)
+            set(WIN_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/Resource.rc)
+        endif()
+
+        add_executable(${TARGET_NAME}
+            ${MAIN_SOURCES}
+            ${WIN_RESOURCES}
+        )
     endif()
+
+
+
 else()
     message(STATUS "Building shared library")
     set(TARGET_NAME "main")
     add_library(${TARGET_NAME} SHARED ${MAIN_SOURCES})
+endif()
+
+if(IOS)
+    target_link_libraries(${TARGET_NAME} PRIVATE
+        "-framework Foundation"
+        "-framework UIKit"
+        "-framework CoreGraphics"
+        "-framework QuartzCore"
+        "-framework Metal"
+        "-framework ImageIO"
+        "-framework MobileCoreServices"
+        "-framework UniformTypeIdentifiers"
+        "-framework SafariServices"
+        "-framework Security"
+        # IOSMedia.mm: MP4 screen recording + saving screenshots/videos to Photos
+        "-framework AVFoundation"
+        "-framework CoreMedia"
+        "-framework CoreVideo"
+        "-framework Photos"
+    )
+endif()
+
+if(APPLE AND NOT IOS)
+    set_target_properties(${TARGET_NAME} PROPERTIES
+        MACOSX_BUNDLE_INFO_PLIST
+        ${CMAKE_SOURCE_DIR}/MacResources/Info.plist
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.tele.u8emulator"
+
+        INSTALL_RPATH "@executable_path/../Frameworks"
+        BUILD_WITH_INSTALL_RPATH TRUE
+    )
+elseif(IOS)
+    set_target_properties(${TARGET_NAME} PROPERTIES
+        MACOSX_BUNDLE_INFO_PLIST
+        ${CMAKE_SOURCE_DIR}/iOSResources/Info.plist
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.tele.u8emulator"
+
+        INSTALL_RPATH "@executable_path/Frameworks"
+        BUILD_WITH_INSTALL_RPATH TRUE
+    )
 endif()
 
 if(CASIOEMU_CORE_WEB)
@@ -395,15 +599,23 @@ if(NOT CASIOEMU_WEB)
     )
 endif()
 
-if(CASIOEMU_WEB)
-    target_compile_definitions(${TARGET_NAME} PRIVATE DISABLE_SENTRY ASMJIT_NO_JIT CASIOEMU_WEB)
+if(CASIOEMU_WEB OR IOS)
+    target_compile_definitions(${TARGET_NAME} PRIVATE ASMJIT_NO_JIT)
+    if(CASIOEMU_WEB)
+        target_compile_definitions(${TARGET_NAME} PRIVATE DISABLE_SENTRY CASIOEMU_WEB)
+    endif()
+    if(IOS)
+        target_compile_definitions(${TARGET_NAME} PRIVATE __IOS__)
+    endif()
 else()
     target_compile_definitions(${TARGET_NAME} PRIVATE ASMJIT_STATIC)
 endif()
 
+set(PLATFORM_LIBS "")
+
 if(WIN32)
     #target_link_options(${TARGET_NAME} PRIVATE "-mconsole")
-    if(NOT MSVC)
+    if(NOT MSVC AND NOT APPLE)
         target_link_options(${TARGET_NAME} PRIVATE
             "-static-libgcc"
             "-static-libstdc++"
@@ -490,34 +702,87 @@ if(CASIOEMU_WEB)
     endif()
 elseif(BUILD_EXECUTABLE)
     target_link_libraries(${TARGET_NAME} PRIVATE
+        SDL2::SDL2main
         SDL2::SDL2
         SDL2_image::SDL2_image-static
         #CpuFeatures::cpu_features
-        asmjit::asmjit
     )
-    find_package(CURL QUIET)
-    if(NOT CURL_FOUND)
+    if(NOT IOS)
+        target_link_libraries(${TARGET_NAME} PRIVATE asmjit::asmjit)
+    endif()
+
+    # cURL
+    # iOS must use Apple's Secure Transport instead of OpenSSL.
+    if(IOS)
         include(FetchContent)
+
         set(BUILD_CURL_EXE OFF CACHE BOOL "" FORCE)
         set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
         set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
         set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-        if(WIN32)
-            set(CURL_USE_SCHANNEL ON CACHE BOOL "" FORCE)
-        endif()
+
+        set(CURL_USE_OPENSSL OFF CACHE BOOL "" FORCE)
+        set(CURL_USE_SECTRANSP ON CACHE BOOL "" FORCE)
+
+        set(CURL_USE_MBEDTLS OFF CACHE BOOL "" FORCE)
+        set(CURL_USE_WOLFSSL OFF CACHE BOOL "" FORCE)
+        set(CURL_USE_GNUTLS OFF CACHE BOOL "" FORCE)
+        set(CURL_USE_RUSTLS OFF CACHE BOOL "" FORCE)
+
         set(CURL_USE_LIBPSL OFF CACHE BOOL "" FORCE)
         set(CURL_USE_LIBSSH2 OFF CACHE BOOL "" FORCE)
+        # NOTE: the correct CMake option curl itself defines is "USE_LIBIDN2"
+        # (see curl's docs/INSTALL-CMAKE.md), NOT "CURL_USE_LIBIDN2" -- that
+        # name doesn't exist in curl's build system, so setting it silently
+        # does nothing and curl keeps auto-detecting/linking against the
+        # system libidn2 (present via Homebrew on the macOS runner), which
+        # then fails to link on iOS since no libidn2 exists for that target.
+        set(USE_LIBIDN2 OFF CACHE BOOL "" FORCE)
         set(CURL_ZLIB OFF CACHE STRING "" FORCE)
         set(CURL_DISABLE_LDAP ON CACHE BOOL "" FORCE)
         set(CURL_DISABLE_LDAPS ON CACHE BOOL "" FORCE)
+
         FetchContent_Declare(curl
             GIT_REPOSITORY https://github.com/curl/curl.git
             GIT_TAG curl-8_11_1
             GIT_SHALLOW TRUE
         )
+
         FetchContent_MakeAvailable(curl)
+
+    else()
+        find_package(CURL QUIET)
+
+        if(NOT CURL_FOUND)
+            include(FetchContent)
+
+            set(BUILD_CURL_EXE OFF CACHE BOOL "" FORCE)
+            set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+            set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+            set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+
+            if(WIN32)
+                set(CURL_USE_SCHANNEL ON CACHE BOOL "" FORCE)
+            endif()
+
+            set(CURL_USE_LIBPSL OFF CACHE BOOL "" FORCE)
+            set(CURL_USE_LIBSSH2 OFF CACHE BOOL "" FORCE)
+            set(CURL_ZLIB OFF CACHE STRING "" FORCE)
+            set(CURL_DISABLE_LDAP ON CACHE BOOL "" FORCE)
+            set(CURL_DISABLE_LDAPS ON CACHE BOOL "" FORCE)
+
+            FetchContent_Declare(curl
+                GIT_REPOSITORY https://github.com/curl/curl.git
+                GIT_TAG curl-8_11_1
+                GIT_SHALLOW TRUE
+            )
+
+            FetchContent_MakeAvailable(curl)
+        endif()
     endif()
+
     target_link_libraries(${TARGET_NAME} PRIVATE CURL::libcurl)
+
     if(WIN32)
         target_link_libraries(${TARGET_NAME} PRIVATE
             SDL2::SDL2main
@@ -530,15 +795,38 @@ elseif(BUILD_EXECUTABLE)
             ws2_32
         )
         set_target_properties(${TARGET_NAME} PROPERTIES PREFIX "")
-    elseif(APPLE)
+    elseif(APPLE AND NOT IOS)
         find_library(APPKIT_FRAMEWORK AppKit)
         find_library(SECURITY_FRAMEWORK Security REQUIRED)
         target_link_libraries(${TARGET_NAME} PRIVATE
+            "-framework Cocoa"
+            "-framework OpenGL"
             -lpthread
             -ldl
             -lm
             ${APPKIT_FRAMEWORK}
             ${SECURITY_FRAMEWORK}
+        )
+    elseif(IOS)
+        target_link_libraries(${TARGET_NAME} PRIVATE
+            "-framework Foundation"
+            "-framework UIKit"
+            "-framework CoreGraphics"
+            "-framework QuartzCore"
+            "-framework Metal"
+            "-framework ImageIO"
+            "-framework MobileCoreServices"
+            "-framework UniformTypeIdentifiers"
+            "-framework SafariServices"
+        )
+
+        # NOTE: SysDialog.cpp is compiled for iOS from a generated .mm copy
+        # (see SYSDIALOG_IOS_MM above), not via a source-file-property
+        # override on the .cpp -- see the comment at APPLE_MM_SOURCES for
+        # why those overrides don't take effect under this generator.
+
+        set_target_properties(${TARGET_NAME} PROPERTIES
+            XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
         )
     else()
         find_package(PkgConfig QUIET)
@@ -563,8 +851,10 @@ else()
         SDL2::SDL2
         SDL2_image::SDL2_image
         #CpuFeatures::cpu_features
-        asmjit::asmjit
     )
+    if(NOT IOS)
+        target_link_libraries(${TARGET_NAME} PRIVATE asmjit::asmjit)
+    endif()
     if(ANDROID)
         target_link_libraries(${TARGET_NAME} PRIVATE log mediandk)
     endif()
@@ -575,21 +865,26 @@ if(NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
     target_link_libraries(${TARGET_NAME} PRIVATE discord-rpc sentry::sentry)
 endif()
 
+if(IOS)
+    target_link_libraries(${TARGET_NAME} PRIVATE sentry::sentry)
+endif()
+
 file(GLOB LOCALE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.lc")
 
 if(ANDROID)
-    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_SOURCE_DIR}/app/src/main/assets/locales)
-    foreach(FILE_PATH ${LOCALE_FILES})
-        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${FILE_PATH}
-            ${CMAKE_SOURCE_DIR}/app/src/main/assets/locales/)
-    endforeach()
+    # Android: locale files are handled by Gradle's copyLocaleAssetsTask.
+    # CMake must NOT copy them into app/src/main/assets/locales/ — doing so
+    # creates a second asset source set that conflicts with the generated one
+    # and causes "Duplicate resources" errors during mergeReleaseAssets.
+    # roms.db is still copied here since Gradle doesn't handle it.
     add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_CURRENT_SOURCE_DIR}/roms.db
         ${CMAKE_SOURCE_DIR}/app/src/main/assets/roms.db || ${CMAKE_COMMAND} -E true)
+elseif(APPLE AND BUILD_EXECUTABLE AND NOT IOS)
+    set(ASSET_DIR $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/Contents/Resources)
+elseif(IOS AND BUILD_EXECUTABLE)
+    set(ASSET_DIR $<TARGET_BUNDLE_DIR:${TARGET_NAME}>)
 elseif(BUILD_EXECUTABLE AND NOT CASIOEMU_WEB)
     add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${TARGET_NAME}>/locales)
@@ -605,8 +900,14 @@ elseif(BUILD_EXECUTABLE AND NOT CASIOEMU_WEB)
         $<TARGET_FILE_DIR:${TARGET_NAME}>/roms.db || ${CMAKE_COMMAND} -E true)
 endif()
 
+if(APPLE AND BUILD_EXECUTABLE)
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+        ${ASSET_DIR}/locales
+    )
+endif()
 
-if(NOT WIN32 AND NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB AND NOT APPLE)
+if(NOT WIN32 AND NOT ANDROID AND NOT IOS AND NOT APPLE AND NOT CASIOEMU_WEB)
     if(BUILD_EXECUTABLE)
         target_link_options(${TARGET_NAME} PRIVATE "-static-libgcc" "-static-libstdc++")
     endif()
@@ -621,3 +922,74 @@ if(NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
         )
     endif()
 endif()
+
+if(APPLE AND BUILD_EXECUTABLE AND NOT IOS)
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/Contents/Resources/locales
+    )
+
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/locales
+        $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/Contents/Resources/locales
+    )
+
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/Contents/Resources/fonts
+    )
+
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/fonts
+        $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/Contents/Resources/fonts
+    )
+
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/Contents/Resources/fonts_cjk
+    )
+
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/fonts_cjk
+        $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/Contents/Resources/fonts_cjk
+    )
+elseif(IOS AND BUILD_EXECUTABLE)
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/locales
+    )
+
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/locales
+        $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/locales
+    )
+
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/fonts
+    )
+
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/fonts
+        $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/fonts
+    )
+
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/fonts_cjk
+    )
+
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/fonts_cjk
+        $<TARGET_BUNDLE_DIR:${TARGET_NAME}>/fonts_cjk
+    )
+endif()
+
+set(CPACK_GENERATOR "DragNDrop")
+include(CPack)

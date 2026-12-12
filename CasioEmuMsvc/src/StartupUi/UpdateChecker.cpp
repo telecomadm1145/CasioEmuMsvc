@@ -1,11 +1,13 @@
 #include "UpdateChecker.h"
 #include "Config.hpp"
 #include "../../../McpPlugin/json.hpp"
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__IOS__)
 #include <curl/curl.h>
-#else
+#elif defined(__ANDROID__)
 #include <jni.h>
 #include <SDL_system.h>
+#else
+#include "../Ext/IOSMedia.h"
 #endif
 #include <chrono>
 #include <ctime>
@@ -152,6 +154,11 @@ UpdateInfo Check() {
 	env->DeleteLocalRef(url); if (!bytes) throw std::runtime_error("release request failed");
 	const jsize len = env->GetArrayLength(bytes); body.assign(static_cast<size_t>(len), '\0');
 	env->GetByteArrayRegion(bytes, 0, len, reinterpret_cast<jbyte*>(body.data())); env->DeleteLocalRef(bytes);
+#elif defined(__IOS__)
+	{
+		const int status = iosHttpGet(api, 10, &body);
+		if (status < 200 || status >= 300) throw std::runtime_error("release request failed");
+	}
 #else
 	CURL* c = curl_easy_init(); if (!c) throw std::runtime_error("curl init failed");
 	curl_slist* h = nullptr;

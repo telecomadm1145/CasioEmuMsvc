@@ -1,4 +1,4 @@
-﻿// Mini memory editor for Dear ImGui (to embed in your game/tools)
+// Mini memory editor for Dear ImGui (to embed in your game/tools)
 // Get latest version at http://www.github.com/ocornut/imgui_club
 //
 // Right-click anywhere to access the Options menu!
@@ -124,7 +124,7 @@ struct MemoryEditor {
 		// Settings
 		Open = true;
 		ReadOnly = false;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 		Cols = 8;
 #else
 		Cols = 16;

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "Ui.hpp"
 #include <atomic>
 #include <cstdint>

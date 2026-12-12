@@ -19,6 +19,10 @@
 #include <string>
 #include <utility>
 
+#ifdef __IOS__
+#include "Ext/IOSNativeBridge.h"
+#endif
+
 namespace casioemu {
 	namespace {
 		unsigned int GetLimitedCyclesPerSecond(int hardware_id) {
@@ -814,9 +818,42 @@ namespace casioemu {
 		dest.w = render_target_w * uf;
 		dest.h = render_target_h * uf;
 		dest.x = (w - dest.w) / 2;
-		dest.y = (h - dest.h) / 2; // Centre it
-		SDL_RenderCopy(renderer, tx, nullptr, &dest);
-		emu_rect = dest;
+		dest.y = (h - dest.h) / 2;
+#ifndef CASIOEMU_CORE_WEB
+		if (!calculator_as_tab.load()) {
+#endif
+			SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+			SDL_RenderClear(renderer);
+#ifdef __IOS__
+			// Thu hẹp vùng render vào safe zone để tránh notch, Dynamic Island và home indicator
+			float sT = getSafeTop();
+			float sB = getSafeBottom();
+			float sL = getSafeLeft();
+			float sR = getSafeRight();
+			int safeW = w - (int)(sL + sR);
+			int safeH = h - (int)(sT + sB);
+			auto wf2 = (double)safeW / interface_background.src.w;
+			auto hf2 = (double)safeH / interface_background.src.h;
+			auto uf2 = std::min(wf2, hf2);
+			SDL_Rect safeDest{};
+			safeDest.w = (int)(interface_background.src.w * uf2);
+			safeDest.h = (int)(interface_background.src.h * uf2);
+			safeDest.x = (int)sL + (safeW - safeDest.w) / 2;
+			safeDest.y = (int)sT + (safeH - safeDest.h) / 2;
+			SDL_RenderCopy(renderer, tx, nullptr, &safeDest);
+			emu_rect = safeDest;
+#else
+			SDL_RenderCopy(renderer, tx, nullptr, &dest);
+			emu_rect = dest;
+#endif
+#ifndef CASIOEMU_CORE_WEB
+		}
+#endif
+
+		// 'tx' is a fresh SDL_CreateTexture() every call (line ~801 above),
+		// created, drawn once, and otherwise never referenced again —
+		// without this it leaked one full-size render-target texture's
+		// worth of GPU memory on every single frame, unconditionally.
 		SDL_DestroyTexture(tx);
 		Repaint();
 	}

@@ -6,6 +6,17 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#ifndef IOS
+#define IOS
+#endif
+#ifndef __IOS__
+#define __IOS__
+#endif
+#endif
+#endif
 #ifdef __ANDROID__
 #include "AndroidSystemFont.h"
 #include "RuntimeFontGlyphCache.h"
@@ -59,6 +70,13 @@ inline std::string GetMonospaceFontPath() {
 	candidates = {
 		"/system/fonts/DroidSansMono.ttf",
 		"/system/fonts/NotoSansMono-Regular.ttf"};
+#elif defined(__IOS__)
+	// iOS apps cannot read /System/Library/Fonts. Use the font bundled in ./fonts
+	// (copied to the Documents dir at startup, see casioemu.cpp). Roboto covers
+	// Latin, Vietnamese, Cyrillic and Greek, which RebuildFont() merges from this file.
+	candidates = {
+		"./fonts/Roboto-Regular.ttf",
+		"fonts/Roboto-Regular.ttf"};
 #elif defined(__APPLE__)
 	candidates = {
 		"/System/Library/Fonts/Monaco.ttf",
@@ -127,6 +145,26 @@ inline std::string GetCJKFontPath(int* font_no = nullptr) {
 	candidates.insert(candidates.end(), {
 		"/system/fonts/NotoSansCJK-Regular.ttc",
 		"/system/fonts/DroidSansFallback.ttf"});
+#elif defined(__IOS__)
+	// iOS sandboxes the app away from any system CJK font files, so we ship
+	// our own subset Noto Sans fonts under ./fonts_cjk/ (copied into the
+	// writable Documents dir at startup, see casioemu.cpp). This is kept
+	// SEPARATE from ./fonts/ on purpose: ./fonts/ is auto-scanned and every
+	// file in it gets merged into the base font with the full glyph range
+	// (see AddFontsFromDir below) — dumping multi-MB CJK/Hangul fonts in
+	// there would force-rasterize tens of thousands of glyphs on every
+	// launch regardless of language settings, which is expensive enough on
+	// mobile to risk the launch watchdog killing the app. Keeping them in a
+	// dedicated folder means they're only loaded here, on demand.
+	// Korean needs its own font since Hangul isn't covered by the Simplified
+	// Chinese subset; Japanese shares the SC font because its common Kanji +
+	// Kana glyphs are covered.
+	if (preference == "KR") {
+		candidates = {"./fonts_cjk/NotoSansKR-Regular.otf"};
+	}
+	else {
+		candidates = {"./fonts_cjk/NotoSansSC-Regular.otf"};
+	}
 #elif defined(__APPLE__)
 	if (preference == "JP") {
 		candidates.insert(candidates.end(), {
@@ -147,6 +185,7 @@ inline std::string GetCJKFontPath(int* font_no = nullptr) {
 			"/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
 		});
 	}
+
 #else // Linux
 	// 尝试寻找 CJK 的 Mono 版本 (如果有)，否则使用 Regular
 	candidates.insert(candidates.end(), {
@@ -159,6 +198,57 @@ inline std::string GetCJKFontPath(int* font_no = nullptr) {
 #endif
 
 	return FindBestFont(candidates);
+}
+
+// -----------------------------------------------------------------------------
+// 获取泰文字体 (Thai Font)
+// Most system "monospace"/CJK fonts used as the base font do not include Thai
+// glyphs, so Thai needs its own dedicated font merged into the atlas.
+// -----------------------------------------------------------------------------
+inline std::string GetThaiFontPath() {
+	std::vector<std::string> candidates;
+
+#ifdef _WIN32
+	candidates = {
+		"C:\\Windows\\Fonts\\leelawad.ttf", // Leelawadee — Windows' default Thai font
+		"C:\\Windows\\Fonts\\tahoma.ttf"};	 // Tahoma has Thai glyphs as a fallback
+#elif defined(__ANDROID__)
+	candidates = {
+		"/system/fonts/NotoSansThai-Regular.ttf",
+		"/system/fonts/DroidSansThai.ttf"};
+#elif defined(__IOS__)
+	candidates = {"./fonts_cjk/NotoSansThai-Regular.ttf"};
+#else // Linux
+	candidates = {
+		"/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+		"/usr/share/fonts/thai-scalable/Garuda.ttf",
+		"/usr/share/fonts/truetype/tlwg/Garuda.ttf"};
+#endif
+
+	return FindBestFont(candidates);
+}
+
+inline const ImWchar* GetGlobalRanges() {
+    static const ImWchar ranges[] = {
+        // Basics (ASCII + symbols)
+        0x0001, 0x1fff,
+
+        // Vietnamese + Latin Extended
+
+        // General punctuation
+        0x2000, 0x206F,
+
+        // CJK (Chinese / Japanese basic)
+        0x3000, 0x30FF,
+        0x31F0, 0x31FF,
+        0x4E00, 0x9FFF,
+
+        // Emoji (IMPORTANT)
+        //0x1F300, 0x1FAFF,
+
+        0
+    };
+    return ranges;
 }
 
 // Theme/font/scaling globals are now managed by ThemeManager.

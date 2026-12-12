@@ -1,4 +1,4 @@
-﻿//
+//
 // Created by 15874 on 2024/8/9.
 //
 #include "vibration.h"
@@ -51,6 +51,16 @@ extern "C"
 		// 璋冪敤nativeVibrate闈欐€佹柟娉?
 		env->CallStaticVoidMethod(activityClass, vibrateMethod, milliseconds);
 	}
+}
+#elif defined(__IOS__)
+#include "IOSNativeBridge.h"
+
+void Vibration::vibrate(long milliseconds)
+{
+    if (setting_DisableVibration)
+        return;
+
+    nativeVibrate(milliseconds);
 }
 #else
 void Vibration::vibrate(long milliseconds) {

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "Gui/Ui.hpp"
 #include "Models.h"
 #include <string>
