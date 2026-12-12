@@ -9,7 +9,7 @@
 - iPhone / iPad running **iOS 14 or later**
 - **Apple ID** (a free Apple account is sufficient)
 - **SideStore** installed and set up on the device
-- **CasioEmuMsvc.ipa** file (download from [GitHub Releases](https://github.com/pkdev-en/CasioEmuMsvc-ios/releases))
+- **CasioEmuMsvc.ipa** file (download from [GitHub Releases](https://github.com/telecomadm1145/CasioEmuMsvc/releases))
 
 ---
 
@@ -24,7 +24,7 @@ Go to [sidestore.io](https://sidestore.io) and follow the instructions.
 ## 📥 Step 2 — Download the IPA file
 
 1. Access the **Releases** page of the repo:  
-   👉 [github.com/pkdev-en/CasioEmuMsvc-ios/releases](https://github.com/pkdev-en/CasioEmuMsvc-ios/releases)
+   👉 [github.com/telecomadm1145/CasioEmuMsvc/releases](https://github.com/telecomadm1145/CasioEmuMsvc/releases)
 2. Download the latest **`CasioEmuMsvc`** file.
 3. Save the file to **Files → On this iPhone** (or iCloud Drive).
 
@@ -58,7 +58,7 @@ The installation method varies depending on your iOS version and device model.
 
 #### Install CasioEmuMsvc via TrollStore
 
-1. Download the **`CasioEmuMsvc.ipa`** file from [GitHub Releases](https://github.com/pkdev-en/CasioEmuMsvc-ios/releases) to your device.
+1. Download the **`CasioEmuMsvc.ipa`** file from [GitHub Releases](https://github.com/telecomadm1145/CasioEmuMsvc/releases) to your device.
 2. Open the **Files** app and navigate to the downloaded `.ipa` file.
 3. Tap the `.ipa` file to open it.
 4. Tap **Share** → scroll through the list and tap **TrollStore**.

@@ -5,7 +5,7 @@
 - iPhone / iPad chạy **iOS 14 trở lên**
 - **Apple ID** (tài khoản Apple miễn phí là đủ)
 - **SideStore** đã được cài và thiết lập trên thiết bị
-- File **CasioEmuMsvc.ipa** (tải từ [GitHub Releases](https://github.com/pkdev-en/CasioEmuMsvc-ios/releases))
+- File **CasioEmuMsvc.ipa** (tải từ [GitHub Releases](https://github.com/telecomadm1145/CasioEmuMsvc/releases))
 ---
 ## 🔧 Bước 1 — Cài SideStore (nếu chưa có)
 > Nếu đã có SideStore, bỏ qua bước này và đến thẳng Bước 2.
@@ -13,7 +13,7 @@ Hãy truy cập vào [sidestore.io](https://sidestore.io) và làm theo hướng
 ---
 ## 📥 Bước 2 — Tải file IPA
 1. Truy cập trang **Releases** của repo:  
-   👉 [github.com/pkdev-en/CasioEmuMsvc-ios/releases](https://github.com/pkdev-en/CasioEmuMsvc-ios/releases)
+   👉 [github.com/telecomadm1145/CasioEmuMsvc/releases](https://github.com/telecomadm1145/CasioEmuMsvc/releases)
 2. Tải về file **`CasioEmuMsvc`** phiên bản mới nhất.
 3. Lưu file vào **Files → Trên iPhone này** (hoặc iCloud Drive).
 ---
@@ -39,7 +39,7 @@ Cách cài TrollStore khác nhau tùy theo phiên bản iOS và model máy.
 👉 Làm theo hướng dẫn chính thức tại: **[ios.cfw.guide/installing-trollstore](https://ios.cfw.guide/installing-trollstore/)**
 
 ### Cài CasioEmuMsvc qua TrollStore
-1. Tải file **`CasioEmuMsvc.ipa`** từ [GitHub Releases](https://github.com/pkdev-en/CasioEmuMsvc-ios/releases) về thiết bị.
+1. Tải file **`CasioEmuMsvc.ipa`** từ [GitHub Releases](https://github.com/telecomadm1145/CasioEmuMsvc/releases) về thiết bị.
 2. Nhấn vào file `.ipa` trong **Files app**.
 3. Chọn **Share (Chia sẻ)** → tìm và chọn **TrollStore** trong danh sách.
 4. TrollStore sẽ tự động cài ứng dụng — **không cần gia hạn, không cần kết nối máy tính**.

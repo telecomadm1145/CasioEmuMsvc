@@ -105,3 +105,4 @@ void machine_state_set_portc_input(struct machine_state *state, uint8_t mask, ui
 #endif
 
 #endif /* FX_EMU_CORE_MACHINE_IO_H */
+

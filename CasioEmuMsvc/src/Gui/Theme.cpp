@@ -49,7 +49,12 @@ public:
 
 #if !defined(__ANDROID__) && !defined(__IOS__)
 		ImGui::SameLine();
-		if (ImGui::Checkbox("Ui.LowPerformanceMode"_lc, &settings.lowPerformanceMode)) {
+		bool low_performance = settings.lowPerformanceMode;
+		if (ImGui::Checkbox("Ui.LowPerformanceMode"_lc, &low_performance)) {
+			{
+				casioemu::ordinary_lcd_history::UntrackedChange change;
+				settings.lowPerformanceMode = low_performance;
+			}
 			tm.SaveSettings();
 		}
 		if (ImGui::IsItemHovered()) {

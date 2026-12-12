@@ -1,4 +1,5 @@
 #include "Config.hpp"
+#include "CrashHandler/CrashHandler.hpp"
 #include "Gui/PopUpDisplay.h"
 #include "Gui/ThemeManager.h"
 #include "Ui.hpp"
@@ -275,6 +276,9 @@ int main(int argc, char* argv[]) {
 	sentry_options_set_database_path(options, ".sentry");
 	sentry_options_set_release(options, "CasioEmuMsvc@" EMULATOR_VERSION);
 	sentry_options_set_debug(options, 1);
+#ifdef _WIN32
+	ConfigureSentryCrashHandler(options);
+#endif
 	sentry_init(options);
 #endif
 #ifdef __ANDROID__
@@ -728,21 +732,18 @@ int main(int argc, char* argv[]) {
 		switch (event.type) {
 		case SDL_WINDOWEVENT:
 			switch (event.window.event) {
-			case SDL_WINDOWEVENT_CLOSE: {
-				if (SDL_Window* closedWindow = SDL_GetWindowFromID(eventWindowId)) {
-					if (SDL_GetWindowData(closedWindow, SCREEN_MIRROR_WINDOW_DATA_KEY)) {
-						break;
-					}
+			case SDL_WINDOWEVENT_CLOSE:
+				// The mirror event watcher can destroy its window before this queued
+				// close event reaches the main loop. In that case SDL_GetWindowFromID
+				// can no longer identify it, so only close the application for one of
+				// the two actual application windows.
+				if ((!emulator.window || eventWindowId != SDL_GetWindowID(emulator.window)) &&
+					(!window || eventWindowId != SDL_GetWindowID(window))) {
+					break;
 				}
-				extern SDL_Window* window; // This is the debugger window
-				if (event.window.windowID == SDL_GetWindowID(emulator.window)) {
-					emulator.Shutdown();
-					std::exit(0);
-				} else if (window && event.window.windowID == SDL_GetWindowID(window)) {
-					std::exit(0);
-				}
+				emulator.Shutdown();
+				std::exit(0);
 				break;
-			}
 			case SDL_WINDOWEVENT_RESIZED:
 				break;
 			}

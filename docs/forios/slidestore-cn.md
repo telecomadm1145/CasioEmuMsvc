@@ -9,7 +9,7 @@
 - iPhone 或 iPad，运行 **iOS 14 或更高版本**
 - **Apple ID**（免费账号即可）
 - 已安装并配置好 **SideStore**
-- **CasioEmuMsvc.ipa** 文件（从 [GitHub Releases](https://github.com/pkdev-en/CasioEmuMsvc-ios/releases) 下载）
+- **CasioEmuMsvc.ipa** 文件（从 [GitHub Releases](https://github.com/telecomadm1145/CasioEmuMsvc/releases) 下载）
 
 ---
 
@@ -27,7 +27,7 @@
 ## 📥 第二步 — 下载 IPA 文件
 
 1. 访问项目的 **Releases** 页面：  
-   👉 [github.com/pkdev-en/CasioEmuMsvc-ios/releases](https://github.com/pkdev-en/CasioEmuMsvc-ios/releases)
+   👉 [github.com/telecomadm1145/CasioEmuMsvc/releases](https://github.com/telecomadm1145/CasioEmuMsvc/releases)
 2. 下载最新版本的 **`CasioEmuMsvc`** 文件。
 3. 将文件保存到 **文件（Files）→ 我的 iPhone** 或 iCloud 云盘中。
 
@@ -61,7 +61,7 @@ TrollStore 的安装方式因 iOS 版本和设备型号而异。
 
 #### 通过 TrollStore 安装 CasioEmuMsvc
 
-1. 将 **`CasioEmuMsvc.ipa`** 文件从 [GitHub Releases](https://github.com/pkdev-en/CasioEmuMsvc-ios/releases) 下载到设备。
+1. 将 **`CasioEmuMsvc.ipa`** 文件从 [GitHub Releases](https://github.com/telecomadm1145/CasioEmuMsvc/releases) 下载到设备。
 2. 打开**文件（Files）**应用，找到刚下载的 `.ipa` 文件。
 3. 点击该 `.ipa` 文件将其打开。
 4. 点击**分享（Share）** → 在列表中找到并点击 **TrollStore**。
