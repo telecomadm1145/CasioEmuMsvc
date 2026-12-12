@@ -171,18 +171,8 @@ jobs:
         if-no-files-found: error
 
     # ── macOS ──────────────────────────────────────────────────
-    - name: Install dependencies (macOS)
-      if: matrix.platform == 'macos'
-      run: brew install cmake ninja ccache
-
-    - name: Cache ccache (macOS)
-      if: matrix.platform == 'macos'
-      uses: actions/cache@v4
-      with:
-        path: ~/.ccache
-        key: macos-ccache-${{ hashFiles('**/CMakeLists.txt') }}
-        restore-keys: macos-ccache-
-
+    # No 'brew install' here: cmake and ninja are preinstalled on the runner, and on
+    # Intel Homebrew builds ccache's dependencies from source, which takes hours.
     - name: Build icons (macOS)
       if: matrix.platform == 'macos'
       run: |
@@ -202,16 +192,12 @@ jobs:
       if: matrix.platform == 'macos'
       env:
         MACOSX_DEPLOYMENT_TARGET: "11.0"
-        CCACHE_COMPRESS: "1"
-        CCACHE_MAXSIZE: "400M"
       run: |
         cmake -S . -B build -G Ninja \
           -DBUILD_EXECUTABLE=ON \
           -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
-          -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
-          -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
         cmake --build build --parallel 6
 
     - name: Create DMG (macOS)
@@ -262,12 +248,13 @@ jobs:
       with:
         submodules: false
 
-    - name: Checkout submodules (skip sentry-native)
+    - name: Checkout submodules
       run: |
         git submodule init
         git submodule update --depth=1 SDL
         git submodule update --depth=1 SDL_image
         git submodule update --depth=1 discord-rpc
+        git submodule update --depth=1 --recursive sentry-native
         git submodule update --depth=1 --recursive CasioEmuMsvc/third_party/asmjit
 
     - name: Patch SDL_image for iOS ImageIO
