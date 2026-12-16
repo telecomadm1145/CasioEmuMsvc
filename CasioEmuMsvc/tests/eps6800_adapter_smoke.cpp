@@ -94,21 +94,46 @@ namespace {
 		constexpr uint8_t kAccumulator = 0x0a;
 		constexpr uint8_t kStatus = 0x0f;
 		const auto Run = [&](uint16_t instruction, uint8_t accumulator, uint8_t status,
-			uint16_t branch_target = 0) {
-			casioemu::ePSCPU machine;
+			uint16_t branch_target = 0, uint16_t pc = 0,
+			casioemu::EpsVariant variant = casioemu::EpsVariant::Eps6800) {
+			casioemu::ePSCPU machine(variant);
 			std::vector<uint8_t> rom(0x20000, 0);
-			SetPackedRomWord(rom, 0, instruction);
+			SetPackedRomWord(rom, pc, instruction);
 			if ((instruction & 0xff00u) == 0x5100u)
-				SetPackedRomWord(rom, 1, branch_target);
+				SetPackedRomWord(rom, pc + 1, branch_target);
 			if (!machine.LoadRom(rom, casioemu::Eps6800RomFormat::PackedLittleEndian))
 				return 0xffffffffu;
 			machine.Reset();
 			machine.WriteByte(kAccumulator, accumulator);
 			machine.WriteByte(kStatus, status);
-			machine.SetPC(0);
+			machine.SetPC(pc);
 			machine.Next();
 			return machine.ProgramCounter();
 		};
+
+		for (const auto variant : {casioemu::EpsVariant::Eps6800,
+			casioemu::EpsVariant::Eps6800W192, casioemu::EpsVariant::Eps9500,
+			casioemu::EpsVariant::Eps6009}) {
+			if (!Check(Run(0x1107, 0, 0, 0, 0x08ff, variant) == 0x0900,
+					"ADD PCL at page end (zero offset)", __LINE__) ||
+				!Check(Run(0x1107, 0xff, 0, 0, 0x08ff, variant) == 0x09ff,
+					"ADD PCL at page end (largest unsigned offset)", __LINE__) ||
+				!Check(Run(0x1d07, 0, 0, 0, 0x11ff, variant) == 0x1201,
+					"INC PCL at page end", __LINE__) ||
+				!Check(Run(0x1107, 1, 0, 0, 0x08fe, variant) == 0x0900,
+					"ADD PCL propagates ordinary arithmetic carry", __LINE__) ||
+				!Check(Run(0x1d07, 0, 0, 0, 0x11fe, variant) == 0x1200,
+					"INC PCL propagates ordinary arithmetic carry", __LINE__) ||
+				!Check(Run(0x1307, 1, 0, 0, 0x08ff, variant) == 0x0900,
+					"ADC PCL retains ordinary bus read and carry", __LINE__))
+				return false;
+		}
+
+		if (!Check(Run(0x1d07, 0, 0, 0, 0xffff) == 0x10001,
+				"INC PCL at bank end updates PCH", __LINE__) ||
+			!Check(Run(0x1107, 2, 0, 0, 0xffff, casioemu::EpsVariant::Eps6009) == 0x0002,
+				"ADD PCL at bank end wraps without PCH", __LINE__))
+			return false;
 
 		/* ePS6800's legacy interpreter deliberately mixes the PC+1 direct view
 		 * used by INC/ADD destinations with ordinary SFR reads for ADC/DEC/
