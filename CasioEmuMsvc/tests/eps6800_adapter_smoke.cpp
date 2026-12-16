@@ -95,7 +95,7 @@ namespace {
 		constexpr uint8_t kStatus = 0x0f;
 		const auto Run = [&](uint16_t instruction, uint8_t accumulator, uint8_t status,
 			uint16_t branch_target = 0, uint16_t pc = 0,
-			casioemu::EpsVariant variant = casioemu::EpsVariant::Eps6800) {
+			casioemu::EpsVariant variant = casioemu::EpsVariant::Eps6800, int lock = -1) {
 			casioemu::ePSCPU machine(variant);
 			std::vector<uint8_t> rom(0x20000, 0);
 			SetPackedRomWord(rom, pc, instruction);
@@ -107,7 +107,18 @@ namespace {
 			machine.WriteByte(kAccumulator, accumulator);
 			machine.WriteByte(kStatus, status);
 			machine.SetPC(pc);
+			int writes = 0;
+			if (lock >= 0) {
+				machine.SetDebugHooks({}, {}, [&](uint32_t address, uint8_t&, bool write) {
+					if (!write || address != kPcl)
+						return false;
+					++writes;
+					return lock != 0;
+				}, {});
+			}
 			machine.Next();
+			if (lock >= 0 && writes != 1)
+				return 0xffffffffu;
 			return machine.ProgramCounter();
 		};
 
@@ -128,6 +139,23 @@ namespace {
 					"ADC PCL retains ordinary bus read and carry", __LINE__))
 				return false;
 		}
+
+		const auto legacy = casioemu::EpsVariant::Eps6800;
+		if (!Check(Run(0x1d07, 0, 0, 0, 0x08ff, legacy, 1) == 0x0900,
+				"locked INC PCL falls through across page end", __LINE__) ||
+			!Check(Run(0x1d07, 0, 0, 0, 0x08ff, legacy, 0) == 0x0901,
+				"allowed INC PCL takes the computed jump", __LINE__) ||
+			!Check(Run(0x1107, 0xff, 0, 0, 0x08ff, legacy, 1) == 0x0900,
+				"locked same-value ADD PCL falls through", __LINE__) ||
+			!Check(Run(0x1107, 0xff, 0, 0, 0x08ff, legacy, 0) == 0x09ff,
+				"allowed same-value ADD PCL jumps", __LINE__) ||
+			!Check(Run(0x1107, 1, 0, 0, 0x08fe, legacy, 1) == 0x09fe,
+				"non-page-end locked ADD PCL retains legacy carry", __LINE__) ||
+			!Check(Run(0x1d07, 0, 0, 0, 0x08fe, legacy, 1) == 0x09fe,
+				"non-page-end locked INC PCL retains legacy carry", __LINE__) ||
+			!Check(Run(0x1d07, 0, 0, 0, 0xffff, legacy, 1) == 0x10000,
+				"locked INC PCL reaches next bank sequentially", __LINE__))
+			return false;
 
 		if (!Check(Run(0x1d07, 0, 0, 0, 0xffff) == 0x10001,
 				"INC PCL at bank end updates PCH", __LINE__) ||

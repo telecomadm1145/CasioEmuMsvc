@@ -213,8 +213,8 @@ static uint8_t cpu_bus_read(struct cpu_state *state, uint8_t addr) {
 	return mmio_read_byte_state(state->mmio, addr);
 }
 
-static void cpu_bus_write(struct cpu_state *state, uint8_t addr, uint8_t byte) {
-	mmio_write_byte_state(state->mmio, addr, byte);
+static bool cpu_bus_write(struct cpu_state *state, uint8_t addr, uint8_t byte) {
+	return mmio_write_byte_state(state->mmio, addr, byte);
 }
 
 static uint8_t cpu_bus_read_internal(struct cpu_state *state, uint8_t addr) {
@@ -312,14 +312,19 @@ static uint8_t cpu_read_direct_state(struct cpu_state *state, uint8_t addr) {
 	}
 }
 
-/* INC/ADD destinations read the low byte of PC+1.  Seed the upper
- * bytes from that same address if PC+1 has crossed a page boundary. */
-static void cpu_align_direct_pcl_page(struct cpu_state *state, uint8_t addr) {
-	if (addr != REG_PCL || (state->pc & CPU_BYTE_MASK) != CPU_BYTE_MASK)
-		return;
-	cpu_bus_write_internal(state, REG_PCM, cpu_read_direct_state(state, REG_PCM));
-	if (eps_has_pch(cpu_variant(state)))
-		cpu_bus_write_internal(state, REG_PCH, cpu_read_direct_state(state, REG_PCH));
+/* INC/ADD read PCL from PC+1, so at a page end their accepted
+ * writes must start from that address's page. Cancellation leaves PC
+ * untouched at that boundary; all other writes keep their old behavior. */
+static void cpu_write_direct_add_result(struct cpu_state *state, uint8_t addr, uint8_t result) {
+	const bool accepted = cpu_bus_write(state, addr, result);
+	if (addr == REG_PCL && (state->pc & CPU_BYTE_MASK) == CPU_BYTE_MASK) {
+		if (!accepted)
+			return;
+		cpu_bus_write_internal(state, REG_PCM, cpu_read_direct_state(state, REG_PCM));
+		if (eps_has_pch(cpu_variant(state)))
+			cpu_bus_write_internal(state, REG_PCH, cpu_read_direct_state(state, REG_PCH));
+	}
+	cpu_bus_finish_carry_writeback(state, addr, result);
 }
 
 uint8_t cpu_get_status_state(struct cpu_state *state);
@@ -1024,24 +1029,20 @@ static void cpu_interpret_instruction_state(struct cpu_state *state, uint32_t in
                              cpu_bus_write_internal(state, REG_ACC, temp8_1);
                              cpu_bus_post_id(state, imm8_1);
                              break;
-                case CPU_OPCODE_INC_R: cpu_align_direct_pcl_page(state, imm8_1);
-                             temp8_1 = alu_inc_state(state,
+                case CPU_OPCODE_INC_R: temp8_1 = alu_inc_state(state,
                                 cpu_adjust_binary_destination_state(state, imm8_1,
                                     cpu_read_direct_state(state, imm8_1)));
-                             cpu_bus_write(state, imm8_1, temp8_1);
-                             cpu_bus_finish_carry_writeback(state, imm8_1, temp8_1);
+                             cpu_write_direct_add_result(state, imm8_1, temp8_1);
                              cpu_bus_post_id(state, imm8_1);
                              break;
                 case CPU_OPCODE_ADD_A_R: cpu_bus_write_internal(state, REG_ACC,
                                 alu_add_state(state, cpu_bus_read(state, imm8_1), cpu_bus_read_internal(state, REG_ACC)));
                              cpu_bus_post_id(state, imm8_1);
                              break;
-                case CPU_OPCODE_ADD_R_A: cpu_align_direct_pcl_page(state, imm8_1);
-                             temp8_1 = alu_add_state(state,
+                case CPU_OPCODE_ADD_R_A: temp8_1 = alu_add_state(state,
                                 cpu_adjust_binary_destination_state(state, imm8_1,
                                     cpu_read_direct_state(state, imm8_1)), cpu_bus_read_internal(state, REG_ACC));
-                             cpu_bus_write(state, imm8_1, temp8_1);
-                             cpu_bus_finish_carry_writeback(state, imm8_1, temp8_1);
+                             cpu_write_direct_add_result(state, imm8_1, temp8_1);
                              cpu_bus_post_id(state, imm8_1);
                              break;
                 case CPU_OPCODE_ADD_A_IMM: cpu_bus_write_internal(state, REG_ACC,
