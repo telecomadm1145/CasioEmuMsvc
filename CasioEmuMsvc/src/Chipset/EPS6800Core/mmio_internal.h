@@ -51,7 +51,8 @@ void mmio_suppress_debug_access_state(struct mmio_state *state, bool suppress);
 void mmio_bad_read_byte_state(struct mmio_state *state, uint8_t addr);
 void mmio_bad_write_byte_state(struct mmio_state *state, uint8_t addr);
 uint8_t mmio_read_byte_state(struct mmio_state *state, uint8_t addr);
-void mmio_write_byte_state(struct mmio_state *state, uint8_t addr, uint8_t byte);
+/* Returns false if the pre-write debugger hook cancels the access. */
+bool mmio_write_byte_state(struct mmio_state *state, uint8_t addr, uint8_t byte);
 void mmio_write_byte_internal_state(struct mmio_state *state, uint8_t addr, uint8_t byte);
 uint8_t mmio_read_byte_internal_state(struct mmio_state *state, uint8_t addr);
 void mmio_post_id_state(struct mmio_state *state, uint8_t addr);

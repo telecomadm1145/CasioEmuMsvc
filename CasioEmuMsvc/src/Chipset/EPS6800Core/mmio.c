@@ -673,10 +673,10 @@ void mmio_borrow_propagate_state(struct mmio_state *state, uint8_t addr) {
 	}
 }
 
-void mmio_write_byte_state(struct mmio_state *state, uint8_t addr, uint8_t byte) {
+bool mmio_write_byte_state(struct mmio_state *state, uint8_t addr, uint8_t byte) {
 	const uint32_t linear_address = mmio_effective_linear_address(state, addr);
 	if (mmio_notify_debug_access(state, linear_address, &byte, true, true)) {
-		return;
+		return false;
 	}
 	if (addr & MMIO_RAM_SELECT_MASK) {
 		uint32_t mem_addr = mmio_direct_ram_address(state, addr);
@@ -732,6 +732,7 @@ void mmio_write_byte_state(struct mmio_state *state, uint8_t addr, uint8_t byte)
 		}
 	}
 	mmio_notify_debug_access(state, linear_address, &byte, true, false);
+	return true;
 }
 
 static void mmio_clear_function_registers(struct mmio_state *state) {
