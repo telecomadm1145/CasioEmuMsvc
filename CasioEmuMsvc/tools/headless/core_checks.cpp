@@ -616,49 +616,6 @@ int CheckCpuCoreAdapters(const std::string& u8_directory, const std::string& scr
 	return 0;
 }
 
-// Local model workload, distinct from the U8-only schedule and trace tools.
-// The reference and native passes use the same public model loader and budget
-// scheduler as the desktop. Save only guest state, never a host JIT cache.
-int CheckStandaloneModel(const std::string& directory, uint64_t frames) {
-	Check(frames > 0 && frames <= 1000, "cpu-jit-model expects 1..1000 frames");
-	casioemu::ModelInfo model{};
-	std::string error;
-	if (!casioemu::LoadModelInfoFromFolder(directory, model, nullptr, &error))
-		throw std::runtime_error("cannot load model: " + error);
-	const bool t4 = model.hardware_id == casioemu::HW_TI_MULTI_VIEW;
-	Check(t4 || casioemu::IsEpsFamily(model.hardware_id), "use engine-check for nX-U8/U16");
-	std::vector<std::string> expected;
-	expected.reserve(static_cast<size_t>(frames));
-	for (bool enable : {false, true}) {
-		util::Random::seed(123);
-		casioemu::Emulator emu(model, false, true, directory);
-		emu.SetJitEnabled(enable);
-		for (uint64_t frame = 0; frame < frames; ++frame) {
-			emu.chipset.Run(t4 ? 1000 : 4000);
-			Check(!emu.GetPaused(), "model stopped; check the ROM or debug hooks");
-			auto data = t4 ? Save(*emu.chipset.t4x) : Save(*emu.chipset.epscpu);
-			if (!t4) {
-				const auto snap = emu.chipset.epscpu->DebugSnapshot();
-				data += ":" + std::to_string(snap.instruction_count) + ":" + std::to_string(snap.cycle_count);
-			}
-			data += ":" + std::to_string(emu.frame_cycle_remainder.load()) + ":" +
-				std::to_string(emu.eps_timer1_cycle_remainder.load());
-			if (!enable) expected.push_back(std::move(data));
-			else if (expected[frame] != data)
-				throw std::runtime_error("standalone model mismatch after frame " + std::to_string(frame + 1));
-		}
-		if (enable) {
-			const auto stats = t4 ? emu.chipset.t4x->JitStats() : emu.chipset.epscpu->JitStats();
-			Check(!stats.compile_failures, "native code installation failed");
-			std::cout << "PASS " << frames << " frames; native=" << stats.native_instructions
-				<< " interpreter=" << stats.interpreted << " translations=" << stats.blocks << '\n';
-			if (!stats.native_instructions)
-				std::cout << "No native instructions executed: check host support and workload.\n";
-		}
-	}
-	return 0;
-}
-
 int CheckJitDebuggerIntegration(const std::string& directory) {
 	const auto scratch = std::filesystem::absolute(directory);
 	Check(std::filesystem::create_directories(scratch), "pass a new directory for synthetic debugger images");

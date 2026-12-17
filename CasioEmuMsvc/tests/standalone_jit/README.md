@@ -22,9 +22,14 @@ On Windows use the Visual Studio generator (`-A x64`), `--config Release` to bui
 For a desktop headless build (`-DBUILD_EXECUTABLE=ON -DCASIOEMU_BUILD_HEADLESS_TOOLS=ON`):
 
 ```text
-cemu_headless cpu-jit-check all --seed 123 --iterations 512
-cemu_headless cpu-jit-integration <nonexistent-scratch-directory>
-cemu_headless cpu-jit-model <ePS-or-T4x-model-copy> 25
+cemu_headless run <model-directory> --rom <image> --engine jit --boot 0 --ticks 40000
+cemu_headless engine-check <model-directory> --rom <image> --engine jit --checkpoint 4000
+cemu_headless core-check <nX-model-directory> <scratch-directory> --jit
 ```
 
-The integration test requires no installed ROM. The model command compares machine state and cycle scheduling across interpreter and JIT at regular intervals. It may populate the model directory's config cache, so give it a copy. Zero native instructions do not count as successful verification of the native path.
+The core-check extension creates its own ePS/T4x images and compares the warmed
+debugger on every core. The model directory can also be synthetic. Use
+`python3 CasioEmuMsvc/tests/standalone_jit/cli_smoke.py <path-to-cemu_headless>`
+to run it with automatically generated models. The model command may populate
+the model directory's config cache; give it a copy. Zero native instructions
+do not count as successful verification of the native path.

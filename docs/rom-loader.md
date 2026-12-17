@@ -22,12 +22,11 @@ S-record files remain a test comparison input only. Third-party SDK tools and
 ROM images are not bundled.
 
 Load a file using **Hardware Controller → Advanced → Load ROM image**, select
-it as the model ROM, or pass `--rom /absolute/path/to/image.hex` to the
-regular headless nX run commands. The Code Viewer and Labels windows use
+it as the model ROM, or use `cemu_headless run ./model --rom ./program.hex --engine jit`. The Code Viewer and Labels windows use
 the current ROM image's symbols, when provided.
 
-Run `cemu_headless abs-check <nX-model-directory>` for standalone fixtures
+Run `cemu_headless core-check <nX-model-directory> <scratch-directory> --rom-formats` for synthetic fixtures
 generated in memory and through the model startup path. When legitimately
 available, add `--omf`, `--omf-nodbg`, `--elf` or `--srec` for the existing
 official-toolchain fixture checks. Those files are not required for the
-synthetic suite.
+synthetic suite; use the compatibility alias `abs-check` for these optional inputs.

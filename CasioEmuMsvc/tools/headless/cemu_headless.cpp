@@ -1,5 +1,5 @@
-// Headless driver for nX-U8/U16 models: ROM package unpacking, throughput
-// benchmarks and deterministic instruction traces for differential testing.
+// Headless driver for the shared emulator. The run and engine-check
+// commands also accept standalone ePS/T4x models. See --help.
 //
 //   cemu_headless unpack <file.package> <out-dir>      (password: CEMU_PKG_PASSWORD)
 //   cemu_headless info   <model-dir>
@@ -45,6 +45,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -54,10 +55,8 @@
 bool low_perf_ext = true;
 SDL_Texture* bg_txt = nullptr;
 
-int CheckStandaloneModel(const std::string& directory, uint64_t frames);
 int CheckJitDebuggerIntegration(const std::string& directory);
 int CheckStandaloneIntegration(const std::string& directory);
-int CheckStandaloneJit(const std::vector<std::string>& args);
 int CheckCpuCoreAdapters(const std::string& u8_directory, const std::string& scratch_directory);
 int CheckU8Interpreter(const std::string& model_directory);
 int CheckU8Debug(const std::string& model_directory);
@@ -140,7 +139,11 @@ namespace {
 			else if (a == "--checkpoint") o.checkpoint = ParseU64(next());
 			else if (a == "--state-every") o.state_every = ParseU64(next());
 			else if (a == "--screen") o.screen_path = next();
-			else if (a == "--rom") o.rom_override = next();
+			else if (a == "--rom") {
+				o.rom_override = next();
+				if (o.rom_override.empty() || o.rom_override.starts_with("--"))
+					Fail("--rom requires the path to a program image");
+			}
 			else if (a == "--full-state") o.full_state = true;
 			else if (a == "--scheduler") {
 				const auto scheduler = next();
@@ -182,6 +185,33 @@ namespace {
 		return model;
 	}
 
+	bool Standalone(const ModelInfo& model) {
+		return casioemu::IsEpsFamily(model.hardware_id) || model.hardware_id == casioemu::HW_TI_MULTI_VIEW;
+	}
+
+	ModelInfo SelectModel(const std::string& directory, const Options& options) {
+		auto model = LoadModel(directory);
+		if (options.rom_override.empty()) return model;
+		namespace fs = std::filesystem;
+		// A CLI path is normally relative to the invoking directory. For
+		// compatibility also accept a name within the selected model folder.
+		fs::path selected = options.rom_override;
+		std::error_code error;
+		if (selected.is_relative() && !fs::is_regular_file(selected, error))
+			selected = fs::path(directory) / selected;
+		error.clear();
+		if (!fs::is_regular_file(selected, error))
+			Fail("cannot open ROM image: " + options.rom_override);
+		model.rom_path = fs::absolute(selected).lexically_normal().string();
+		return model;
+	}
+
+	uint64_t AddTicks(uint64_t base, uint64_t ticks) {
+		if (ticks > std::numeric_limits<uint64_t>::max() - base)
+			Fail("tick budget is too large");
+		return base + ticks;
+	}
+
 	int CmdUnpack(const std::string& package, const std::string& out) {
 		std::ifstream ifs(package, std::ios::binary);
 		if (!ifs) Fail("cannot open " + package);
@@ -218,15 +248,25 @@ namespace {
 	// is expressed in ticks so runs are reproducible across builds.
 	class Session {
 	public:
-		Session(const std::string& dir, const Options& o) : opts(o), model(LoadModel(dir)) {
-			if (!opts.rom_override.empty())
-				model.rom_path = opts.rom_override;
-			if (casioemu::IsEpsFamily(model.hardware_id) || model.hardware_id == casioemu::HW_TI_MULTI_VIEW)
-				Fail("only nX-U8/U16 models are supported");
+		Session(const std::string& dir, const Options& o, bool accept_standalone = false)
+			: opts(o), model(SelectModel(dir, o)), standalone(Standalone(model)) {
+			if (standalone && !accept_standalone)
+				Fail("this command requires an nX-U8/U16 model; use run or engine-check for ePS and T4x");
+			if (standalone && opts.scheduler)
+				Fail("--scheduler applies only to nX-U8/U16");
+			if (standalone && opts.interpreter == casioemu::CPU::Interpreter::Predecoded)
+				Fail("--engine predecoded applies only to nX-U8/U16; use reference or jit");
 			// Power-on RAM contents come from util::Random, and the CPU's
 			// general registers are never initialised. Pin both down.
 			util::Random::seed(kRandomSeed);
 			emu = std::make_unique<Emulator>(model, false, true, dir);
+			if (standalone) {
+				emu->SetJitEnabled(opts.interpreter == casioemu::CPU::Interpreter::Jit);
+				kbd = emu->chipset.QueryInterface<casioemu::IKeyboardAutomation>();
+				if (kbd) kbd->SetMinimumPressFilter(false);
+				BuildSchedule();
+				return;
+			}
 			auto& cpu = emu->chipset.cpu;
 			if (opts.interpreter) cpu.SetInterpreter(*opts.interpreter);
 			if (opts.scheduler) emu->chipset.SetScheduler(*opts.scheduler);
@@ -253,7 +293,7 @@ namespace {
 			BuildSchedule();
 		}
 
-		uint64_t TotalTicks() const { return input_end + opts.ticks; }
+		uint64_t TotalTicks() const { return AddTicks(input_end, opts.ticks); }
 
 		// Runs [tick, end). Returns false if the emulator paused itself.
 		bool RunUntil(uint64_t end) {
@@ -267,6 +307,12 @@ namespace {
 				if (next_event < events.size()) boundary = std::min(boundary, events[next_event].tick);
 				if (emulator_tick_period)
 					boundary = std::min(boundary, tick + emulator_tick_period - tick % emulator_tick_period);
+				if (standalone) {
+					emu->chipset.Run(boundary - tick);
+					tick = boundary;
+					if (emu->GetPaused()) return false;
+					continue;
+				}
 				const auto consumed = emu->chipset.RunSlice(boundary - tick);
 				tick += consumed;
 				if (!consumed) return false;
@@ -280,6 +326,7 @@ namespace {
 		Options opts;
 		ModelInfo model;
 		std::unique_ptr<Emulator> emu;
+		const bool standalone;
 
 	private:
 		struct Event {
@@ -292,7 +339,7 @@ namespace {
 			for (auto& name : opts.keys) {
 				int code = -1;
 				if (name.rfind("wait:", 0) == 0) {
-					t += ParseU64(name.substr(5));
+					t = AddTicks(t, ParseU64(name.substr(5)));
 					continue;
 				}
 				if (name.rfind("0x", 0) == 0) {
@@ -307,8 +354,9 @@ namespace {
 				if (code < 0) Fail("model has no key named '" + name + "' (see `info`, or pass a 0x.. code)");
 				if (!kbd) Fail("model has no keyboard automation interface");
 				events.push_back({t, code, true});
-				events.push_back({t + opts.hold, code, false});
-				t += opts.hold + opts.gap;
+				t = AddTicks(t, opts.hold);
+				events.push_back({t, code, false});
+				t = AddTicks(t, opts.gap);
 			}
 			input_end = t;
 		}
@@ -357,6 +405,59 @@ namespace {
 
 	uint64_t StateHash(Emulator& emu) {
 		return HashBytes(Snapshot(emu));
+	}
+
+	uint64_t NativeCount(Emulator& emu) {
+		return emu.chipset.Core().ExecutionCounters().native;
+	}
+
+	int CmdRun(const std::string& directory, const Options& options) {
+		Session s(directory, options, true);
+		const bool completed = s.RunUntil(s.TotalTicks());
+		WriteScreen(*s.emu, options.screen_path);
+		const auto pc = s.emu->chipset.Core().Debug().ProgramCounter();
+		std::printf("%s model=%s pc_%s=0x%05x ticks=%llu state=%016llx native=%llu\n",
+			completed ? "completed" : "stopped", s.model.model_name.c_str(),
+			s.standalone ? "word" : "byte", pc, (unsigned long long)s.tick,
+			(unsigned long long)StateHash(*s.emu), (unsigned long long)NativeCount(*s.emu));
+		return completed ? 0 : 1;
+	}
+
+	int CmdStandaloneEngineCheck(const std::string& directory, const Options& options) {
+		std::vector<uint64_t> reference;
+		auto engine = options.interpreter.value_or(casioemu::CPU::Interpreter::Jit);
+		if (engine == casioemu::CPU::Interpreter::Predecoded)
+			Fail("--engine predecoded applies only to nX-U8/U16; use reference or jit");
+		for (int pass = 0; pass < 2; ++pass) {
+			auto opts = options;
+			opts.interpreter = pass ? engine : casioemu::CPU::Interpreter::Reference;
+			Session s(directory, opts, true);
+			const auto total = s.TotalTicks();
+			if (total / opts.checkpoint > 1000000)
+				Fail("too many checkpoints; increase --checkpoint or reduce --ticks");
+			size_t position = 0;
+			while (s.tick < total) {
+				const auto end = s.tick + std::min(opts.checkpoint, total - s.tick);
+				if (!s.RunUntil(end))
+					Fail("engine check: model stopped at tick " + std::to_string(s.tick));
+				auto state = StateHash(*s.emu);
+				state = Mix(state, s.emu->frame_cycle_remainder.load());
+				state = Mix(state, s.emu->eps_timer1_cycle_remainder.load());
+				const auto counters = s.emu->chipset.Core().ExecutionCounters();
+				state = Mix(state, counters.instructions);
+				state = Mix(state, counters.cycles);
+				if (!pass) reference.push_back(state);
+				else if (position >= reference.size() || reference[position] != state)
+					Fail("engine check: machine state differs at tick " + std::to_string(s.tick));
+				++position;
+			}
+			if (pass) {
+				if (position != reference.size()) Fail("engine check: different tick budgets");
+				std::printf("engine check passed: %zu checkpoints, native=%llu\n", position,
+					(unsigned long long)NativeCount(*s.emu));
+			}
+		}
+		return 0;
 	}
 
 	int CmdBench(const std::string& dir, const Options& o) {
@@ -476,6 +577,7 @@ namespace {
 	// then with the selected engine (default jit). CPU state and the serialized
 	// machine state must agree at every --checkpoint ticks.
 	int CmdEngineCheck(const std::string& dir, const Options& options) {
+		if (Standalone(LoadModel(dir))) return CmdStandaloneEngineCheck(dir, options);
 		struct Point { uint64_t tick, cpu, machine; };
 		std::vector<Point> reference;
 		const auto engine = options.interpreter.value_or(casioemu::CPU::Interpreter::Jit);
@@ -918,49 +1020,81 @@ namespace {
 		}
 	}
 
-	void Usage() {
-		std::fprintf(stderr,
-			"usage:\n"
+	void Usage(FILE* out) {
+		std::fprintf(out,
+			"usage: cemu_headless <command> [options]\n"
+			"  cemu_headless help [command]\n"
+			"  cemu_headless run <model-dir> [--rom FILE] [--engine reference|jit] [--ticks N] [--boot N]\n"
 			"  cemu_headless unpack <file.package> <out-dir>   (password from CEMU_PKG_PASSWORD)\n"
 			"  cemu_headless info   <model-dir>\n"
 			"  cemu_headless bench  <model-dir> [--ticks N] [--boot N] [--keys a,b] [--hold N] [--gap N]\n"
 			"  cemu_headless trace  <model-dir> <out.trace> [run options] [--checkpoint N] [--state-every N] [--detail A:B]\n"
 			"  cemu_headless diff   <a.trace> <b.trace>\n"
-			"  cemu_headless core-check <u8-model-dir> <scratch-dir>\n"
+			"  cemu_headless core-check <u8-model-dir> <scratch-dir> [--jit|--rom-formats]\n"
 			"  cemu_headless u8-check <u8-model-dir>\n"
-			"  cemu_headless cpu-jit-model <eps-or-t4x-model-dir> [frames=40]\n"
-			"  cemu_headless cpu-jit-debug-check <new-scratch-dir>\n"
-			"  cemu_headless cpu-jit-integration <new-scratch-dir>\n"
-			"  cemu_headless cpu-jit-check <eps|t4x|all> [--seed S] [--iterations N] [--exhaustive] [--bench]\n"
             "  cemu_headless debug-check <u8-model-dir>\n"
 			"  cemu_headless mmu-check <u8-model-dir>...\n"
 			"  cemu_headless schedule-check <u8-model-dir> [run options]\n"
 			"  cemu_headless schedule-unit <u8-model-dir>\n"
-			"  cemu_headless engine-check <u8-model-dir> [run options]   (predecoded vs --engine, default jit; --checkpoint in ticks)\n"
+			"  cemu_headless engine-check <model-dir> [run options] [--checkpoint N]\n"
 			"  cemu_headless jit-check <u8-model-dir> [--group alu|shift|mem|branch|all] [--iterations N] [--seed S] [--length N] [--quiet]\n"
 			"  cemu_headless abs-check <u8-model-dir> [--omf <file.abs>] [--omf-nodbg <file.abs>] [--srec <file.srec>] [--elf <file.abs>]\n"
-			"  run options also accept --rom <path.bin|.abs|.elf|.hex>, --engine reference|predecoded|jit, --scheduler tick|events; trace accepts --full-state\n");
+			"  Run options: --rom FILE, --ticks N, --boot N, --engine reference|predecoded|jit, --keys LIST, --hold N, --gap N, --screen FILE\n"
+			"  nX-only: --engine predecoded, --scheduler tick|events; trace also accepts --full-state.\n"
+			"  ROM format is detected automatically. The model, not the ROM extension, chooses the CPU.\n");
+	}
+
+	int Help(const std::string& cmd) {
+		if (cmd.empty()) { Usage(stdout); return 0; }
+		if (cmd == "run" || cmd == "engine-check" || cmd == "bench" || cmd == "trace") {
+			std::printf("usage: cemu_headless %s <model-dir>%s [run options]%s\n",
+				cmd.c_str(), cmd == "trace" ? " <out.trace>" : "",
+				cmd == "trace" ? " [trace options]" : cmd == "engine-check" ? " [--checkpoint N]" : "");
+			std::puts("  --rom FILE     raw .bin, LAPIS .abs/.elf, or Intel HEX as supported by the model\n"
+				"  --boot N       ticks before the first key; --ticks N after input finishes\n"
+				"  --keys LIST    model key names, 0xNN button codes, or wait:N; --hold N; --gap N\n"
+				"  --engine NAME  reference or jit; nX also accepts predecoded\n"
+				"  --scheduler MODE  nX-only tick or events; --screen FILE  for run/bench/trace");
+			if (cmd == "bench" || cmd == "trace") std::puts("  This command requires an nX-U8/U16 model; use run for ePS/T4x.");
+			if (cmd == "trace") std::puts("  --checkpoint N, --state-every N, --detail A:B, --full-state");
+			if (cmd == "engine-check") std::puts("  Compare --engine (default jit) every --checkpoint ticks. Baseline: nX predecoded or standalone reference.");
+			return 0;
+		}
+		if (cmd == "core-check" || cmd == "abs-check" || cmd == "debug-check" ||
+			cmd == "jit-check" || cmd == "mmu-check" || cmd == "u8-check" ||
+			cmd == "schedule-check" || cmd == "schedule-unit" || cmd == "info" || cmd == "unpack" || cmd == "diff") {
+			Usage(stdout);
+			return 0;
+		}
+		Fail("unknown command '" + cmd + "'; see --help");
 	}
 } // namespace
 
 int main(int argc, char** argv) {
-	if (argc < 3) {
-		Usage();
-		return 2;
-	}
+	if (argc < 2) { Usage(stderr); return 2; }
 	std::string cmd = argv[1];
+	if (cmd == "-h" || cmd == "--help") return Help({});
+	if (cmd == "help" && argc <= 3) return Help(argc == 3 ? argv[2] : "");
+	if (argc == 3 && (std::string_view(argv[2]) == "--help" || std::string_view(argv[2]) == "-h"))
+		return Help(cmd);
+	if (argc < 3) Fail("missing arguments for '" + cmd + "'; see '" + cmd + " --help'");
 	try {
 		if (cmd == "debug-check" && argc == 3) return CheckU8Debug(argv[2]);
 		if (cmd == "u8-check" && argc == 3) return CheckU8Interpreter(argv[2]);
 		if (cmd == "mmu-check") return CheckMmuLayout(std::vector<std::string>(argv + 2, argv + argc));
 		if (cmd == "jit-check") return CheckU8Jit(std::vector<std::string>(argv + 2, argv + argc));
-		if (cmd == "cpu-jit-model" && (argc == 3 || argc == 4))
-			return CheckStandaloneModel(argv[2], argc == 4 ? ParseU64(argv[3]) : 40);
-		if (cmd == "cpu-jit-debug-check" && argc == 3) return CheckJitDebuggerIntegration(argv[2]);
-		if (cmd == "cpu-jit-integration" && argc == 3) return CheckStandaloneIntegration(argv[2]);
-		if (cmd == "cpu-jit-check") return CheckStandaloneJit(std::vector<std::string>(argv + 2, argv + argc));
 		if (cmd == "abs-check") return CheckAbsSupport(std::vector<std::string>(argv + 2, argv + argc));
-		if (cmd == "core-check" && argc == 4) return CheckCpuCoreAdapters(argv[2], argv[3]);
+		if (cmd == "core-check" && (argc == 4 || argc == 5)) {
+			const std::string_view suite = argc == 5 ? argv[4] : "";
+			if (suite == "--rom-formats") return CheckAbsSupport({argv[2]});
+			if (!suite.empty() && suite != "--jit") Fail("core-check expects --jit or --rom-formats");
+			const int result = CheckCpuCoreAdapters(argv[2], argv[3]);
+			if (result || suite.empty()) return result;
+			const auto scratch = std::filesystem::path(argv[3]);
+			if (int jit = CheckStandaloneIntegration((scratch / "jit").string())) return jit;
+			return CheckJitDebuggerIntegration((scratch / "debugger").string());
+		}
+		if (cmd == "run") return CmdRun(argv[2], ParseOptions(argc, argv, 3));
 		if (cmd == "unpack" && argc == 4) return CmdUnpack(argv[2], argv[3]);
 		if (cmd == "info" && argc == 3) return CmdInfo(argv[2]);
 		if (cmd == "bench") return CmdBench(argv[2], ParseOptions(argc, argv, 3));
@@ -973,6 +1107,5 @@ int main(int argc, char** argv) {
 	catch (const std::exception& e) {
 		Fail(e.what());
 	}
-	Usage();
-	return 2;
+	Fail("unknown command or wrong arguments for '" + cmd + "'; see --help");
 }
