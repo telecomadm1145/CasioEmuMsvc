@@ -12,6 +12,7 @@
 #include "Peripheral/Screen.hpp"
 #include <algorithm>
 #include <exception>
+#include <limits>
 #include <type_traits>
 
 namespace casioemu {
@@ -51,6 +52,20 @@ public:
 			std::fill(chip.rom_data.begin() + static_cast<std::ptrdiff_t>(n), chip.rom_data.end(), 0);
 		return true;
 	}
+	CodePatch PatchCode(size_t address, std::span<const uint8_t> bytes) override {
+		if (address >= chip.rom_data.size() || bytes.empty()) return CodePatch::Rejected;
+		auto dst = chip.rom_data.begin() + static_cast<std::ptrdiff_t>(address);
+		auto data = bytes.first(std::min(bytes.size(), chip.rom_data.size() - address));
+		if (std::equal(data.begin(), data.end(), dst)) return CodePatch::Unchanged;
+		std::copy(data.begin(), data.end(), dst);
+		return CodePatch::Changed;
+	}
+	CpuExecutionCounters ExecutionCounters() const override {
+		const auto* engine = chip.Jit();
+		const auto* stats = engine ? &engine->Stats() : nullptr;
+		return {chip.cpu.Debug().InstructionCounter(), chip.GetScheduleStats().ticks,
+			stats ? stats->executed - std::min(stats->executed, stats->interpreted) : 0};
+	}
 	ICpuDebug& Debug() override { return chip.cpu.Debug(); }
 	void OnPauseChanged(bool paused) override { if (!paused) chip.cpu.Debug().OnResume(); }
 
@@ -63,6 +78,16 @@ class StandaloneCpuCore : public ICpuCore, public ICpuDebug {
 protected:
 	Chipset& chip;
 	std::unique_ptr<Core> core;
+	bool CanReplaceImage(const std::vector<uint8_t>& data, std::string& error) const {
+		if (!chip.HasLegacyRomView() || data.size() == chip.rom_data.size()) return true;
+		error = "a plug-in holds the legacy ROM view; reload requires an image of the same size";
+		return false;
+	}
+	void ReplaceImage(std::vector<uint8_t> data) {
+		// Stable backing store for native plug-ins which retain the old view.
+		if (chip.HasLegacyRomView()) std::copy(data.begin(), data.end(), chip.rom_data.begin());
+		else chip.rom_data = std::move(data);
+	}
 public:
 	StandaloneCpuCore(Chipset& chip, Core* core) : chip(chip), core(core) {}
 	bool SupportsJit() const override { return StandaloneJit::Supported(); }
@@ -152,8 +177,35 @@ public:
 	void SaveState(std::ostream& stream) override { core->SaveState(stream); }
 	void LoadState(std::istream& stream) override { core->LoadState(stream); }
 	bool ReloadRom(std::vector<uint8_t> data, std::string& error) override {
+		if (!CanReplaceImage(data, error)) return false;
 		if (!core->LoadRom(data, core->RomFormat())) { error = "Invalid EPS6800 ROM image"; return false; }
-		chip.rom_data = std::move(data); return true;
+		ReplaceImage(std::move(data)); return true;
+	}
+	CodePatch PatchCode(size_t address, std::span<const uint8_t> bytes) override {
+		constexpr uint32_t flash_base = 0x18000; // ePS word address past on-chip ROM
+		auto result = CodePatch::Rejected;
+		for (size_t i = 0; i < bytes.size(); ++i) {
+			const auto limit = std::numeric_limits<uint32_t>::max();
+			if (address > limit || i > limit - address) break;
+			const auto byte = address + i;
+			const auto word_address = static_cast<uint32_t>(byte >> 1);
+			const auto word = core->ReadCodeWord(word_address);
+			const unsigned shift = unsigned(byte & 1u) * 8;
+			const auto value = static_cast<uint16_t>((word & ~(0xFFu << shift)) | (unsigned(bytes[i]) << shift));
+			if (!core->WriteCodeWord(word_address, value)) break;
+			if (word != value) {
+				if (word_address >= flash_base)
+					core->WriteFlashImageWord(chip.flash_data, word_address - flash_base, value);
+				else core->WriteRomImageWord(chip.rom_data, word_address, value);
+				result = CodePatch::Changed;
+			}
+			else if (result == CodePatch::Rejected) result = CodePatch::Unchanged;
+		}
+		return result;
+	}
+	CpuExecutionCounters ExecutionCounters() const override {
+		const auto debug = core->DebugSnapshot();
+		return {debug.instruction_count, debug.cycle_count, core->JitStats().native_instructions};
 	}
 	uint16_t ReadCode(size_t address) override { return core->ReadCodeWord(static_cast<uint32_t>(address >> 1)); }
 };
@@ -240,8 +292,26 @@ public:
 			if (peripheral->QueryInterface(typeid(IScreenFrameProvider).name())) peripheral->LoadState(stream);
 	}
 	bool ReloadRom(std::vector<uint8_t> data, std::string& error) override {
+		if (!CanReplaceImage(data, error)) return false;
 		if (!core->LoadRom(data)) { error = "Invalid T4x ROM image"; return false; }
-		chip.rom_data = std::move(data); return true;
+		ReplaceImage(std::move(data)); return true;
+	}
+	CodePatch PatchCode(size_t address, std::span<const uint8_t> bytes) override {
+		if (!chip.emulator.GetPaused() || address >= chip.rom_data.size() || bytes.empty())
+			return CodePatch::Rejected;
+		const auto count = std::min(bytes.size(), chip.rom_data.size() - address);
+		auto result = CodePatch::Unchanged;
+		for (size_t i = 0; i < count; ++i) {
+			if (chip.rom_data[address + i] == bytes[i]) continue;
+			core->WriteCodeByte(static_cast<unsigned>(address + i), bytes[i]);
+			chip.rom_data[address + i] = bytes[i];
+			result = CodePatch::Changed;
+		}
+		return result;
+	}
+	CpuExecutionCounters ExecutionCounters() const override {
+		const auto state = core->Snapshot();
+		return {state.instructions, state.cycles, core->JitStats().native_instructions};
 	}
 	uint16_t ReadCode(size_t address) override { return address < 0x20000 ? core->CodeWord(static_cast<uint16_t>(address >> 1)) : 0; }
 };

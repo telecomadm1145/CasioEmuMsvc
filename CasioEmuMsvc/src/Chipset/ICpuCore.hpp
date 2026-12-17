@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <iosfwd>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,11 @@ public:
 	virtual bool ConfigureStackBreakpoint(uint8_t compare, uint32_t value) { return false; }
 };
 
+enum class CodePatch { Rejected, Unchanged, Changed };
+struct CpuExecutionCounters {
+	uint64_t instructions{}, cycles{}, native{};
+};
+
 class ICpuCore {
 public:
 	// As with the legacy Chipset API, callers serialize execution/debug/state
@@ -70,6 +76,10 @@ public:
 	virtual bool ResetBeforeStartup() const = 0;
 	virtual void OnPauseChanged(bool) {}
 	virtual bool ReloadRom(std::vector<uint8_t> data, std::string& error) = 0;
+	// Byte addressing at the host boundary. Adapters own mapping/packing,
+	// pause constraints, and any backend-specific invalidation.
+	virtual CodePatch PatchCode(size_t address, std::span<const uint8_t> bytes) = 0;
+	virtual CpuExecutionCounters ExecutionCounters() const = 0;
 	virtual ICpuDebug& Debug() = 0;
 	// Enabled is a user preference. Each engine can fall back at individual
 	// instruction boundaries for debug events and unsupported opcodes.

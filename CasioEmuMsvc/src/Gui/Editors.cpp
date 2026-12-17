@@ -198,7 +198,7 @@ std::vector<UIWindow*> GetEditors() {
 				if (space != 3)
 					core->WriteMemory(space, static_cast<unsigned>(off), value);
 				else {
-					m_emu->chipset.WriteTiCode(off, {&value, 1});
+					m_emu->chipset.WriteCodeBytes(off, {&value, 1});
 				}
 			};
 			windows.push_back(editor);

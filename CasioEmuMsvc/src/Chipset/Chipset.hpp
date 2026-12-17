@@ -294,8 +294,8 @@ namespace casioemu {
 		void InvalidateCode() { ++code_generation; }
 		uint64_t CodeGeneration() const { return code_generation; }
 		uint8_t CodeMappingBits() const { return uint8_t(remap) | (uint8_t(SegmentAccess) << 1); }
-		// Kept for old native plugins, which may retain the pointer and edit it
-		// without issuing WriteCode(). Deopt this U8 instance for its lifetime.
+		// A legacy plug-in can retain/edit this pointer without notifying the
+		// machine. Adapters which cache executable bytes must account for it.
 		void* ExposeLegacyRom();
 		bool HasLegacyRomView() const { return legacy_rom_exposed; }
 		bool WriteCodeBytes(size_t address, std::span<const uint8_t> bytes);
@@ -312,7 +312,6 @@ namespace casioemu {
 		bool ReloadRom(std::string& error);
 		bool ReloadRomFromBytes(std::vector<uint8_t> raw, std::string& error, std::string_view source_hint = {});
 		bool ReloadRomFromFile(const std::filesystem::path& path, std::string& error);
-		bool WriteTiCode(size_t address, std::span<const uint8_t> bytes);
 		std::function<void()> on_rom_changed;
 
 		template <typename T>

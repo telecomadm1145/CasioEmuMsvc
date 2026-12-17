@@ -304,48 +304,12 @@ namespace casioemu {
 
 	bool Chipset::WriteCodeBytes(size_t address, std::span<const uint8_t> bytes) {
 		const std::lock_guard execution_lock(emulator.access_mx);
-		if (t4x) return WriteTiCode(address, bytes);
-		if (epscpu) {
-			bool written = false;
-			for (size_t i = 0; i < bytes.size(); ++i) {
-				if (address > UINT32_MAX || i > UINT32_MAX - address) break;
-				const size_t byte = address + i;
-				const auto word_address = static_cast<uint32_t>(byte >> 1);
-				const auto word = epscpu->ReadCodeWord(word_address);
-				const unsigned shift = unsigned(byte & 1u) * 8;
-				const auto value = static_cast<uint16_t>((word & ~(0xFFu << shift)) | (unsigned(bytes[i]) << shift));
-				if (!epscpu->WriteCodeWord(word_address, value)) break;
-				if (!epscpu->WriteRomImageWord(rom_data, word_address, value) &&
-					word_address >= 0x18000)
-					epscpu->WriteFlashImageWord(flash_data, word_address - 0x18000, value);
-				written = true;
-			}
-			if (written && on_rom_changed) on_rom_changed();
-			return written;
-		}
-		if (address >= rom_data.size() || bytes.empty()) return false;
-		auto dst = rom_data.begin() + static_cast<std::ptrdiff_t>(address);
-		auto data = bytes.first(std::min(bytes.size(), rom_data.size() - address));
-		if (!std::equal(data.begin(), data.end(), dst)) {
-			std::copy(data.begin(), data.end(), dst);
+		const auto result = core->PatchCode(address, bytes);
+		if (result == CodePatch::Changed) {
 			InvalidateCode();
 			if (on_rom_changed) on_rom_changed();
 		}
-		return true;
-	}
-
-	bool Chipset::WriteTiCode(size_t address, std::span<const uint8_t> bytes) {
-		const std::lock_guard execution_lock(emulator.access_mx);
-		if (!t4x || !emulator.GetPaused() || address >= rom_data.size()) return false;
-		const size_t count = std::min(bytes.size(), rom_data.size() - address);
-		if (!count) return false;
-		for (size_t i = 0; i < count; ++i) {
-			t4x->WriteCodeByte(static_cast<unsigned>(address + i), bytes[i]);
-			rom_data[address + i] = bytes[i];
-		}
-		InvalidateCode();
-		if (on_rom_changed) on_rom_changed();
-		return true;
+		return result != CodePatch::Rejected;
 	}
 
 	void Chipset::ConstructInterruptSFR() {
