@@ -26,7 +26,7 @@
     <ClCompile Include="src\Gui\5800FileSystem.cpp" />
     <ClCompile Include="src\Gui\CallAnalysis.cpp" />
     <ClCompile Include="src\Gui\Editors.cpp" />
-    <ClCompile Include="src\Gui\Hooks.cpp" />
+    <ClCompile Include="src\Chipset\CoreHooks.cpp" />
     <ClCompile Include="src\Gui\imgui\imgui_demo.cpp" />
     <ClCompile Include="src\Ext\AbsLoader.cpp" />
     <ClCompile Include="src\Gui\Localization.cpp" />
@@ -156,6 +156,10 @@
     <ClInclude Include="src\Gui\Editors.h" />
     <ClInclude Include="src\Gui\hex.hpp" />
     <ClInclude Include="src\Gui\Hooks.h" />
+    <ClInclude Include="src\Gui\SdlGeometry.hpp" />
+    <ClInclude Include="src\Chipset\CoreHooks.hpp" />
+    <ClInclude Include="src\Chipset\ChipsetHost.hpp" />
+    <ClInclude Include="src\Containers\FairRecursiveMutex.hpp" />
     <ClInclude Include="src\Gui\imgui\imconfig.h" />
     <ClInclude Include="src\Gui\imgui\imgui.h" />
     <ClInclude Include="src\Gui\imgui\imgui_impl_sdl2.h" />

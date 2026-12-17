@@ -1,4 +1,4 @@
-#include "Hooks.h"
+#include "CoreHooks.hpp"
 
 std::function<void(casioemu::Chipset&, InstructionEventArgs&)> on_core_instruction;
 std::function<void(casioemu::Chipset&, MemoryEventArgs&)> on_core_memory_read;

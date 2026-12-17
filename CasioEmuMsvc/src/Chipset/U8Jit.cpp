@@ -5,7 +5,7 @@
 #include "Emulator.hpp"
 #include "MMU.hpp"
 #include "U8Decoder.hpp"
-#include "Gui/Hooks.h"
+#include "CoreHooks.hpp"
 
 #include "U8JitInsn.hpp" // defines CASIOEMU_U8JIT_X64 / CASIOEMU_U8JIT_A64
 #if defined(CASIOEMU_U8JIT_X64)

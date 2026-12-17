@@ -4,7 +4,7 @@
 #include "Chipset.hpp"
 #include "ICpuCore.hpp"
 #include "Emulator.hpp"
-#include "Gui/Hooks.h"
+#include "CoreHooks.hpp"
 #include "Gui/Ui.hpp"
 #include "Logger.hpp"
 #include <algorithm>

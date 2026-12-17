@@ -5,10 +5,9 @@
 #include "BCDCalc.hpp"
 #include "BatteryBackedRAM.hpp"
 #include "CPU.hpp"
-#include "Emulator.hpp"
 #include "ExternalInterrupts.hpp"
 #include "Flash.hpp"
-#include "Hooks.h"
+#include "CoreHooks.hpp"
 #include "IOPorts.hpp"
 #include "InterruptSource.hpp"
 #include "Keyboard.hpp"
@@ -17,7 +16,6 @@
 #include "U8Jit.hpp"
 #include "Miscellaneous.hpp"
 #include "ModelInfo.h"
-#include "Models.h"
 #include "Peripheral/SD/FakeSdCard.h"
 #include "PowerSupply.hpp"
 #include "ROMWindow.hpp"
@@ -57,19 +55,19 @@ namespace casioemu {
 		}
 		return nullptr;
 	}
-	Chipset::Chipset(Emulator& _emulator) : emulator(_emulator), cpu(*new CPU(emulator)), mmu(*new MMU(emulator)) {
+	Chipset::Chipset(Emulator& _emulator) : host(BindChipsetHost(_emulator)), emulator(_emulator), cpu(*new CPU(emulator)), mmu(*new MMU(emulator)) {
 		tiDiagMode = false;
 		tiKey = 0;
 	}
 
 	void Chipset::SetupEpsCpu() {
-		const auto* descriptor = FindHardwareDescriptor(emulator.hardware_id);
+		const auto* descriptor = FindHardwareDescriptor(host.hardware_id);
 		if (!descriptor || descriptor->eps_variant == EpsVariant::None)
-			PANIC("Missing EPS hardware descriptor for id %u\n", emulator.hardware_id);
+			PANIC("Missing EPS hardware descriptor for id %u\n", host.hardware_id);
 		epscpu = new ePSCPU(descriptor->eps_variant);
 		auto parse_byte_extra = [&](const char* name, uint8_t fallback) {
-			const auto item = emulator.ModelDefinition.extra.find(name);
-			if (item == emulator.ModelDefinition.extra.end())
+			const auto item = host.model.extra.find(name);
+			if (item == host.model.extra.end())
 				return fallback;
 			try {
 				size_t consumed = 0;
@@ -89,12 +87,12 @@ namespace casioemu {
 		const uint8_t port_b_input_value = parse_byte_extra("port_b_input_value", 0);
 		epscpu->SetPortBInput(port_b_input_mask, port_b_input_value);
 		epscpu->SetPortCInput(port_c_input_mask, port_c_input_value);
-		const auto ice_timer_entry = emulator.ModelDefinition.extra.find("ice_timer_scheduling");
-		const bool ice_timer_scheduling = ice_timer_entry != emulator.ModelDefinition.extra.end() &&
+		const auto ice_timer_entry = host.model.extra.find("ice_timer_scheduling");
+		const bool ice_timer_scheduling = ice_timer_entry != host.model.extra.end() &&
 			ice_timer_entry->second != "0" && ice_timer_entry->second != "false";
 		epscpu->SetIceTimerScheduling(ice_timer_scheduling);
-		const auto timer_divisor = emulator.ModelDefinition.extra.find("timer_cycle_divisor");
-		if (timer_divisor != emulator.ModelDefinition.extra.end()) {
+		const auto timer_divisor = host.model.extra.find("timer_cycle_divisor");
+		if (timer_divisor != host.model.extra.end()) {
 			try {
 				size_t consumed = 0;
 				const auto value = std::stoul(timer_divisor->second, &consumed, 0);
@@ -107,23 +105,23 @@ namespace casioemu {
 				PANIC("Invalid EPS6800 timer_cycle_divisor value: %s\n", timer_divisor->second.c_str());
 			}
 		}
-		else if (ice_timer_scheduling && emulator.eps_timer1_source_hz != 0) {
+		else if (ice_timer_scheduling && host.eps_timer1_hz != 0) {
 			const auto divisor = std::max(1u,
-				static_cast<uint32_t>((emulator.cycles_per_second + (emulator.eps_timer1_source_hz / 2)) /
-					emulator.eps_timer1_source_hz));
+				static_cast<uint32_t>((host.nominal_clock + (host.eps_timer1_hz / 2)) /
+					host.eps_timer1_hz));
 			epscpu->SetTimerCycleDivisor(divisor);
 		}
 		epscpu->SetDebugHooks(
 			[this](uint32_t pc_before, uint32_t pc_after, uint8_t stack_pointer) {
-				const bool was_paused = emulator.GetPaused();
+				const bool was_paused = host.paused.load(std::memory_order_relaxed);
 				InstructionEventArgs args{pc_before, pc_after};
 				args.stack_pointer = stack_pointer;
 				RaiseEvent(on_eps_instruction, args);
 				RaiseEvent(on_core_instruction, *this, args);
-				return args.should_break || (!was_paused && emulator.GetPaused());
+				return args.should_break || (!was_paused && host.paused.load(std::memory_order_relaxed));
 			},
 			[this](uint32_t pc, uint32_t lr, bool call, uint32_t accumulator, const std::string& backtrace) {
-				const bool was_paused = emulator.GetPaused();
+				const bool was_paused = host.paused.load(std::memory_order_relaxed);
 				EpsFunctionEventArgs args{{pc, lr}, accumulator, backtrace};
 				RaiseCoreFunction(*this, args, call);
 				if (call) {
@@ -132,7 +130,7 @@ namespace casioemu {
 				else {
 					RaiseEvent(on_eps_function_return, args);
 				}
-				if (!was_paused && emulator.GetPaused()) epscpu->RequestBreak();
+				if (!was_paused && host.paused.load(std::memory_order_relaxed)) epscpu->RequestBreak();
 			},
 			[this](uint32_t address, uint8_t& value, bool write) {
 				MemoryEventArgs args{address, false, value};
@@ -163,32 +161,32 @@ namespace casioemu {
 			interrupts_active[ix] = false;
 		pending_interrupt_count = 0;
 
-		real_hardware = emulator.ModelDefinition.real_hardware;
+		real_hardware = host.model.real_hardware;
 
-		if (!IsEpsFamily(emulator.hardware_id) && emulator.hardware_id != HW_TI_MULTI_VIEW) {
-			cpu.SetMemoryModel(emulator.hardware_id == HW_SOLARII ? CPU::MM_SMALL : CPU::MM_LARGE);
-			cpu.SetCPUModel(emulator.hardware_id == HW_CLASSWIZ || emulator.hardware_id == HW_CLASSWIZ_II || emulator.hardware_id == HW_TI_MATH_PRINT ? CPU::CM_NX_U16 : CPU::CM_NX_U8);
+		if (!IsEpsFamily(host.hardware_id) && host.hardware_id != HW_TI_MULTI_VIEW) {
+			cpu.SetMemoryModel(host.hardware_id == HW_SOLARII ? CPU::MM_SMALL : CPU::MM_LARGE);
+			cpu.SetCPUModel(host.hardware_id == HW_CLASSWIZ || host.hardware_id == HW_CLASSWIZ_II || host.hardware_id == HW_TI_MATH_PRINT ? CPU::CM_NX_U16 : CPU::CM_NX_U8);
 
             std::initializer_list<int> segments_solar{0}, segments_es_plus{0, 1, 2, 8}, segments_fx_5800p{
                 0, 1, 4, 8, 9, 10, 11, 12, 13, 14, 15
             }, segments_classwiz{0, 1, 2, 3, 4, 5}, segments_classwiz_ii{
                 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
             };
-            for (auto segment_index: emulator.hardware_id == HW_SOLARII
+            for (auto segment_index: host.hardware_id == HW_SOLARII
                                          ? segments_solar
-                                         : emulator.hardware_id == HW_ES_PLUS
+                                         : host.hardware_id == HW_ES_PLUS
                                                ? segments_es_plus
-                                               : emulator.hardware_id == HW_FX_5800P
+                                               : host.hardware_id == HW_FX_5800P
                                                      ? segments_fx_5800p
-                                                     : emulator.hardware_id == HW_CLASSWIZ
+                                                     : host.hardware_id == HW_CLASSWIZ
                                                            ? segments_classwiz
                                                            : segments_classwiz_ii)
 				mmu.GenerateSegmentDispatch(segment_index);
 		}
-		else if (emulator.hardware_id == HW_TI_MULTI_VIEW) {
-			const auto banks = emulator.ModelDefinition.extra.find("ti_dram_banks");
+		else if (host.hardware_id == HW_TI_MULTI_VIEW) {
+			const auto banks = host.model.extra.find("ti_dram_banks");
 			unsigned dram_banks = 8;
-			if (banks != emulator.ModelDefinition.extra.end()) {
+			if (banks != host.model.extra.end()) {
 				const auto& value = banks->second;
 				const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), dram_banks);
 				if (error != std::errc{} || end != value.data() + value.size() || dram_banks < 1 || dram_banks > 14)
@@ -232,7 +230,7 @@ namespace casioemu {
 		if (!epscpu)
 			return;
 		try {
-			emulator.WriteModelSessionResource("ram.dmp", epscpu->ExportRam());
+			host.write_session_resource("ram.dmp", epscpu->ExportRam());
 			logger::Info("[EPS][Info] RAM image saved to ram.dmp\n");
 		}
 		catch (const std::exception& error) {
@@ -242,27 +240,27 @@ namespace casioemu {
 	}
 
 	bool Chipset::ReloadRom(std::string& error) {
-		const std::lock_guard execution_lock(emulator.access_mx);
+		const std::lock_guard execution_lock(host.execution_lock);
 		if (rom_file_override) return ReloadRomFromFile(*rom_file_override, error);
 		std::vector<unsigned char> data;
 		try {
-			data = emulator.ReadModelResource(emulator.ModelDefinition.rom_path);
+			data = host.read_resource(host.model.rom_path);
 		}
 		catch (const std::exception&) {
 			error = "Failed to open ROM file";
 			return false;
 		}
-		return ReloadRomFromBytes(std::move(data), error, emulator.ModelDefinition.rom_path);
+		return ReloadRomFromBytes(std::move(data), error, host.model.rom_path);
 	}
 
 	bool Chipset::ReloadRomFromBytes(std::vector<uint8_t> raw, std::string& error, std::string_view source_hint) {
-		const std::lock_guard execution_lock(emulator.access_mx);
+		const std::lock_guard execution_lock(host.execution_lock);
 		if (cpu_executing) {
 			error = "ROM reload requires a quiescent emulator";
 			return false;
 		}
-		auto image = DecodeRomImage(std::move(raw), emulator.hardware_id,
-			emulator.ModelDefinition.real_hardware, source_hint, error);
+		auto image = DecodeRomImage(std::move(raw), host.hardware_id,
+			host.model.real_hardware, source_hint, error);
 		if (!image) return false;
 		if (image->format != AbsFormat::Raw && image->rom.size() > rom_data.size()) {
 			error = "Program image exceeds the model ROM mapping";
@@ -286,7 +284,7 @@ namespace casioemu {
 		}
 		std::vector<uint8_t> raw{std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{}};
 		const auto selected = path;
-		const std::lock_guard execution_lock(emulator.access_mx);
+		const std::lock_guard execution_lock(host.execution_lock);
 		if (!ReloadRomFromBytes(std::move(raw), error, selected.string()))
 			return false;
 		rom_file_override = selected;
@@ -294,7 +292,7 @@ namespace casioemu {
 	}
 
 	void* Chipset::ExposeLegacyRom() {
-		const std::lock_guard execution_lock(emulator.access_mx);
+		const std::lock_guard execution_lock(host.execution_lock);
 		if (!legacy_rom_exposed) {
 			legacy_rom_exposed = true;
 			InvalidateCode();
@@ -303,7 +301,7 @@ namespace casioemu {
 	}
 
 	bool Chipset::WriteCodeBytes(size_t address, std::span<const uint8_t> bytes) {
-		const std::lock_guard execution_lock(emulator.access_mx);
+		const std::lock_guard execution_lock(host.execution_lock);
 		const auto result = core->PatchCode(address, bytes);
 		if (result == CodePatch::Changed) {
 			InvalidateCode();
@@ -313,7 +311,7 @@ namespace casioemu {
 	}
 
 	void Chipset::ConstructInterruptSFR() {
-		if (emulator.hardware_id == HW_TI_MATH_PRINT) {
+		if (host.hardware_id == HW_TI_MATH_PRINT) {
 			WDT_enabled = true;
 			EffectiveMICount = 59;
 			MaskableInterrupts = new InterruptSource[59];
@@ -369,7 +367,7 @@ namespace casioemu {
 				emulator);
 			return;
 		}
-		EffectiveMICount = emulator.hardware_id == HW_ES_PLUS ? 12 : emulator.hardware_id == HW_CLASSWIZ ? 17
+		EffectiveMICount = host.hardware_id == HW_ES_PLUS ? 12 : host.hardware_id == HW_CLASSWIZ ? 17
 			: 21;
 		MaskableInterrupts = new InterruptSource[EffectiveMICount];
 		for (size_t i = 0; i < EffectiveMICount; i++) {
@@ -451,10 +449,10 @@ namespace casioemu {
 	}
 
 	void Chipset::ConstructClockGenerator() {
-		LSCLKFreq = emulator.hardware_id == HW_TI_MATH_PRINT ? 32768 : 16384;
+		LSCLKFreq = host.hardware_id == HW_TI_MATH_PRINT ? 32768 : 16384;
 
 		ResetClockGenerator();
-		if (emulator.hardware_id == HW_TI_MATH_PRINT) {
+		if (host.hardware_id == HW_TI_MATH_PRINT) {
 			region_FCON.Setup(
 				0xF002, 1, "ClockGenerator/FCON0", this,
 				[](MMURegion* region, size_t) {
@@ -511,7 +509,7 @@ namespace casioemu {
 					chipset->data_LTBADJ = (chipset->data_LTBADJ & (~(0xFF << offset * 8))) | (data << offset * 8);
 					chipset->data_LTBADJ &= 0x7FF;
 					if (chipset->data_LTBADJ != 0)
-						chipset->LSCLKThresh = (chipset->LSCLKFreq * (1 + 2097152 / (short)chipset->data_LTBADJ)) / chipset->emulator.GetCyclesPerSecond();
+						chipset->LSCLKThresh = (chipset->LSCLKFreq * (1 + 2097152 / (short)chipset->data_LTBADJ)) / chipset->host.clock_rate;
 					else
 						chipset->LSCLKThresh = 0;
 				},
@@ -558,14 +556,14 @@ namespace casioemu {
 						chipset->data_LTBADJ = (chipset->data_LTBADJ & (~(0xFF << offset * 8))) | (data << offset * 8);
 						chipset->data_LTBADJ &= 0x7FF;
 						if (chipset->data_LTBADJ != 0)
-							chipset->LSCLKThresh = (chipset->LSCLKFreq * (1 + 2097152 / (short)chipset->data_LTBADJ)) / chipset->emulator.GetCyclesPerSecond();
+							chipset->LSCLKThresh = (chipset->LSCLKFreq * (1 + 2097152 / (short)chipset->data_LTBADJ)) / chipset->host.clock_rate;
 						else
 							chipset->LSCLKThresh = 0; }, emulator);
 		}
 	}
 
 	void Chipset::GenerateTickForClock() {
-		if (emulator.hardware_id == HW_TI_MATH_PRINT) {
+		if (host.hardware_id == HW_TI_MATH_PRINT) {
 			// Both SmartView scheduling paths use the same clock domains.
 			// Standby gates clocks without rewriting the firmware configuration.
 			const bool high_speed = run_mode == RM_RUN || run_mode == RM_HALT;
@@ -574,7 +572,7 @@ namespace casioemu {
 				HSCLKTickCounter = 0;
 				HSCLKTick = true;
 			}
-			if (run_mode != RM_STOP && ++LSCLKTickCounter >= emulator.GetCyclesPerSecond() / LSCLKFreq) {
+			if (run_mode != RM_STOP && ++LSCLKTickCounter >= host.clock_rate / LSCLKFreq) {
 				LSCLKTickCounter = 0;
 				LSCLKTick = true;
 			}
@@ -615,7 +613,7 @@ namespace casioemu {
 
 		// Generate LSCLK Tick
 		if (LSCLKMode) {
-			if (++LSCLKTickCounter >= emulator.GetCyclesPerSecond() / LSCLKFreq + LSCLKFreqAddition) {
+			if (++LSCLKTickCounter >= host.clock_rate / LSCLKFreq + LSCLKFreqAddition) {
 				LSCLKTick = true;
 				LSCLKTickCounter = 0;
 				if (LSCLKFreqAddition != 0) {
@@ -634,7 +632,7 @@ namespace casioemu {
 	}
 
 	void Chipset::ResetClockGenerator() {
-		const bool ti = emulator.hardware_id == HW_TI_MATH_PRINT;
+		const bool ti = host.hardware_id == HW_TI_MATH_PRINT;
 		data_FCON = ti ? 0x13 : 0;
 		data_FCON1 = ti ? 0x03 : 0;
 		data_LTBR = 0;
@@ -667,21 +665,21 @@ namespace casioemu {
 		region_FCON.Kill();
 		region_LTBR.Kill();
 		region_LTBADJ.Kill();
-		if (emulator.hardware_id == HW_TI_MATH_PRINT)
+		if (host.hardware_id == HW_TI_MATH_PRINT)
 			region_FCON1.Kill();
 		else
 			region_HTBR.Kill();
 	}
 
 	void Chipset::ConstructPeripherals() {
-		if (IsEpsFamily(emulator.hardware_id) || emulator.hardware_id == HW_TI_MULTI_VIEW) {
+		if (IsEpsFamily(host.hardware_id) || host.hardware_id == HW_TI_MULTI_VIEW) {
 			peripherals.push_front(CreateScreen(emulator));
 			peripherals.push_front(CreateKeyboard(emulator));
 			return;
 		}
 		// Only tested on fx-991cnx
-		if (emulator.hardware_id != HW_TI_MATH_PRINT) {
-			BLKCON_mask = emulator.hardware_id == HW_CLASSWIZ ? 0x1F : 0xFF;
+		if (host.hardware_id != HW_TI_MATH_PRINT) {
+			BLKCON_mask = host.hardware_id == HW_CLASSWIZ ? 0x1F : 0xFF;
 			region_BLKCON.Setup(
 				0xF028, 1, "Chipset/BLKCON0", this, [](MMURegion* region, size_t) {
 					Chipset* chipset = (Chipset*)region->userdata;
@@ -704,7 +702,7 @@ namespace casioemu {
 
 		ioport = new IOPorts(emulator);
 		EXIhandle = new ExternalInterrupts(emulator);
-		if (emulator.hardware_id != HW_TI_MATH_PRINT) {
+		if (host.hardware_id != HW_TI_MATH_PRINT) {
 			peripherals.push_front(ioport);
 			peripherals.push_front(EXIhandle);
 		}
@@ -714,7 +712,7 @@ namespace casioemu {
 		peripherals.push_front(CreateKeyboard(emulator));
 		peripherals.push_front(CreateStbCtrl(emulator));
 		peripherals.push_front(CreateMiscellaneous(emulator));
-		if (emulator.hardware_id == HW_TI_MATH_PRINT) {
+		if (host.hardware_id == HW_TI_MATH_PRINT) {
 			peripherals.push_front(CreateTimer(emulator));
 			peripherals.push_front(CreateWatchdog(emulator));
 			peripherals.push_front(CreateTimerBaseCounter(emulator));
@@ -722,22 +720,22 @@ namespace casioemu {
 		}
 		else {
 			peripherals.push_front(CreateTimer(emulator));
-			if (emulator.hardware_id != HW_FX_5800P) // 0x100000
+			if (host.hardware_id != HW_FX_5800P) // 0x100000
 				peripherals.push_front(CreatePowerSupply(emulator));
-			if (emulator.hardware_id == HW_FX_5800P)
+			if (host.hardware_id == HW_FX_5800P)
 				peripherals.push_front(CreateFx5800Flash(emulator));
-			if (emulator.hardware_id == HW_CLASSWIZ_II) {
+			if (host.hardware_id == HW_CLASSWIZ_II) {
 				peripherals.push_front(CreateUart(emulator));
 			}
 			peripherals.push_front(CreateBuzzerDriver(emulator));
 			peripherals.push_front(CreateTimerBaseCounter(emulator));
 			peripherals.push_front(CreateRtc(emulator));
 			peripherals.push_front(CreateWatchdog(emulator));
-			if (emulator.hardware_id == HW_CLASSWIZ_II) {
+			if (host.hardware_id == HW_CLASSWIZ_II) {
 				peripherals.push_front(CreateBcdCalc(emulator));
 				peripherals.push_front(CreateSpi(emulator));
 			}
-			if (emulator.hardware_id == HW_CLASSWIZ)
+			if (host.hardware_id == HW_CLASSWIZ)
 				peripherals.push_front(CreateFlash(emulator));
 		}
 		// auto spi = QueryInterface<ISpiProvider>();
@@ -746,8 +744,8 @@ namespace casioemu {
 	}
 
 	void Chipset::DestructPeripherals() {
-		if (!IsEpsFamily(emulator.hardware_id) && emulator.hardware_id != HW_TI_MULTI_VIEW &&
-			emulator.hardware_id != HW_TI_MATH_PRINT)
+		if (!IsEpsFamily(host.hardware_id) && host.hardware_id != HW_TI_MULTI_VIEW &&
+			host.hardware_id != HW_TI_MATH_PRINT)
 			region_BLKCON.Kill();
 
 		for (auto& peripheral : peripherals) {
@@ -767,32 +765,32 @@ namespace casioemu {
 	void Chipset::SetupInternals() {
 		std::vector<uint8_t> raw;
 		try {
-			raw = emulator.ReadModelResource(emulator.ModelDefinition.rom_path);
+			raw = host.read_resource(host.model.rom_path);
 		}
 		catch (const std::exception& error) {
 			PANIC("Failed to read ROM: %s\n", error.what());
 		}
 		std::string error;
-		auto image = DecodeRomImage(std::move(raw), emulator.hardware_id,
-			emulator.ModelDefinition.real_hardware, emulator.ModelDefinition.rom_path, error);
+		auto image = DecodeRomImage(std::move(raw), host.hardware_id,
+			host.model.real_hardware, host.model.rom_path, error);
 		if (!image)
-			PANIC("Failed to decode ROM '%s': %s\n", emulator.ModelDefinition.rom_path.c_str(), error.c_str());
+			PANIC("Failed to decode ROM '%s': %s\n", host.model.rom_path.c_str(), error.c_str());
 		rom_data = std::move(image->rom);
 		PublishRomMetadata(*image);
 		core->SetupInternals();
 	}
 
 	void Chipset::SetupEpsInternals() {
-		const auto unpacked_entry = emulator.ModelDefinition.extra.find("is_unpacked_nibbles");
-		const bool is_unpacked_nibbles = unpacked_entry != emulator.ModelDefinition.extra.end() &&
+		const auto unpacked_entry = host.model.extra.find("is_unpacked_nibbles");
+		const bool is_unpacked_nibbles = unpacked_entry != host.model.extra.end() &&
 			unpacked_entry->second != "0" && unpacked_entry->second != "false";
 		const auto rom_format = is_unpacked_nibbles ? Eps6800RomFormat::UnpackedNibbles :
 			Eps6800RomFormat::PackedLittleEndian;
 		if (!epscpu || !epscpu->LoadRom(rom_data, rom_format))
 			PANIC("Invalid EPS6800 ROM for configured format %s\n", Eps6800RomFormatName(rom_format));
-		if (!emulator.ModelDefinition.flash_path.empty()) {
+		if (!host.model.flash_path.empty()) {
 			try {
-				flash_data = emulator.ReadModelResource(emulator.ModelDefinition.flash_path);
+				flash_data = host.read_resource(host.model.flash_path);
 			}
 			catch (const std::exception& error) {
 				PANIC("Failed to read EPS flash: %s\n", error.what());
@@ -806,9 +804,9 @@ namespace casioemu {
 				PANIC("Failed to load EPS flash image\n");
 		}
 	#ifndef CASIOEMU_DISABLE_RAM_IMAGE
-		if (emulator.HasModelResource("ram.dmp")) {
+		if (host.has_resource("ram.dmp")) {
 			try {
-				const auto saved_ram = emulator.ReadModelResource("ram.dmp");
+				const auto saved_ram = host.read_resource("ram.dmp");
 				if (!epscpu->ImportRam(saved_ram))
 					logger::Info("[EPS][Warn] Ignoring ram.dmp with unsupported size %zu\n", saved_ram.size());
 				else
@@ -841,11 +839,11 @@ namespace casioemu {
 	}
 
 	void Chipset::SetupU8Internals() {
-		if (emulator.hardware_id == HW_FX_5800P) {
-			if (emulator.ModelDefinition.flash_path.empty())
+		if (host.hardware_id == HW_FX_5800P) {
+			if (host.model.flash_path.empty())
 				PANIC("FX-5800P requires a separate flash image\n");
 			try {
-				flash_data = emulator.ReadModelResource(emulator.ModelDefinition.flash_path);
+				flash_data = host.read_resource(host.model.flash_path);
 			}
 			catch (const std::exception& error) {
 				PANIC("Failed to read flash: %s\n", error.what());
@@ -873,7 +871,6 @@ namespace casioemu {
 			}
 		}
 #endif
-		GetRamSize(emulator.hardware_id);
 		for (auto& peripheral : peripherals)
 			peripheral->Initialise();
 
@@ -890,7 +887,7 @@ namespace casioemu {
 
 	void Chipset::ResetU8() {
 		InvalidateCode();
-		if (emulator.hardware_id == HW_TI_MATH_PRINT) {
+		if (host.hardware_id == HW_TI_MATH_PRINT) {
 			std::fill_n(interrupts_active, INT_COUNT, false);
 			pending_interrupt_count = 0;
 		}
@@ -912,7 +909,7 @@ namespace casioemu {
 		pending_interrupt_count = 1;
 
 		run_mode = RM_RUN;
-		emulator.qr_code.Reset(false);
+		host.did_reset();
 	}
 
 	void Chipset::Break() { core->Break(); }
@@ -955,7 +952,7 @@ namespace casioemu {
 
 	void Chipset::EnterStandby(RunMode mode) {
 		// An already enabled request inhibits standby, independently of MIE.
-		if (emulator.hardware_id == HW_TI_MATH_PRINT && HasWakeRequest(mode)) return;
+		if (host.hardware_id == HW_TI_MATH_PRINT && HasWakeRequest(mode)) return;
 		standby_wake_ticks = 0;
 		run_mode = mode;
 	}
@@ -967,7 +964,7 @@ namespace casioemu {
 			// Q416A/Q418A RC reference: DEEP-HALT waits 23 LSCLK
 			// cycles + 256 OSCLK + 2 OSCLK; HALT-H takes ~70 us.
 			// TI silicon and PLL/crystal restart timing are not confirmed.
-			const uint64_t rate = emulator.GetCyclesPerSecond();
+			const uint64_t rate = host.clock_rate;
 			if (run_mode == RM_DEEP_HALT || run_mode == RM_STOP) {
 				const unsigned low_cycles = run_mode == RM_STOP ? 43 : 23;
 				standby_wake_ticks = (low_cycles * rate + LSCLKFreq - 1) / LSCLKFreq + (LSCLKMode ? 0 : 258);
@@ -984,7 +981,7 @@ namespace casioemu {
 
 	void Chipset::Stop() {
 		EnterStandby(RM_STOP);
-		emulator.qr_code.HandleStop(emulator);
+		host.did_stop();
 	}
 
 	bool Chipset::GetRunningState() {
@@ -1002,7 +999,7 @@ namespace casioemu {
 
 	void Chipset::RequestNonmaskable() {
 		SetInterruptPendingSFR(INT_NONMASKABLE, true);
-		if (emulator.hardware_id == HW_TI_MATH_PRINT || (data_int_mask & 1))
+		if (host.hardware_id == HW_TI_MATH_PRINT || (data_int_mask & 1))
 			RaiseNonmaskable();
 	}
 
@@ -1054,10 +1051,10 @@ namespace casioemu {
 	}
 
 	void Chipset::RaiseSoftware(size_t index) {
-		if (emulator.ModelDefinition.hardware_id == HW_TI_MATH_PRINT) {
+		if (host.model.hardware_id == HW_TI_MATH_PRINT) {
 			// ER0, not a firmware-specific RAM address, identifies the SWI
 			// display payload. Leave real hardware exception handling intact.
-			if (index == 4 || (index == 1 && !emulator.ModelDefinition.real_hardware)) {
+			if (index == 4 || (index == 1 && !host.model.real_hardware)) {
 				if (auto* display = QueryInterface<ITiSvDisplay>()) {
 					const uint16_t address = static_cast<uint16_t>(cpu.reg_r[0]) |
 						(static_cast<uint16_t>(cpu.reg_r[1]) << 8);
@@ -1075,20 +1072,20 @@ namespace casioemu {
 					}
 				}
 			}
-			if ((tiDiagMode || !emulator.ModelDefinition.real_hardware) && index == 0x02) {
+			if ((tiDiagMode || !host.model.real_hardware) && index == 0x02) {
 				int dl = 500;
 				while (dl > 0 && tiKey == 0) {
-					SDL_Delay(24);
+					std::this_thread::sleep_for(std::chrono::milliseconds(24));
 					dl -= 24;
 				}
-				emulator.chipset.cpu.reg_r[1] = 0;
-				emulator.chipset.cpu.reg_r[0] = tiKey;
+				cpu.reg_r[1] = 0;
+				cpu.reg_r[0] = tiKey;
 				tiKey = 0;
 				return;
 			}
-			if (!emulator.ModelDefinition.real_hardware) {
-				emulator.chipset.cpu.reg_r[1] = 0;
-				emulator.chipset.cpu.reg_r[0] = 0;
+			if (!host.model.real_hardware) {
+				cpu.reg_r[1] = 0;
+				cpu.reg_r[0] = 0;
 				return;
 			}
 		}
@@ -1177,7 +1174,7 @@ namespace casioemu {
 		if (taken) {
 			if (index >= INT_MASKABLE && index < INT_SOFTWARE) {
 				SetInterruptPendingSFR(index, false);
-				cpu.Raise(exception_level, emulator.hardware_id == HW_TI_MATH_PRINT ? index - managed_interrupt_base : index);
+				cpu.Raise(exception_level, host.hardware_id == HW_TI_MATH_PRINT ? index - managed_interrupt_base : index);
 			}
 			else {
 				cpu.Raise(exception_level, index);
@@ -1187,7 +1184,7 @@ namespace casioemu {
 			pending_interrupt_count--;
 		}
 
-		if (emulator.hardware_id != HW_TI_MATH_PRINT) run_mode = RM_RUN;
+		if (host.hardware_id != HW_TI_MATH_PRINT) run_mode = RM_RUN;
 	}
 
 	bool Chipset::GetInterruptPendingSFR(size_t index) {
@@ -1241,20 +1238,15 @@ namespace casioemu {
 		}
 	}
 
-	void Chipset::Frame() {
-		for (auto peripheral : peripherals)
-			peripheral->Frame();
-	}
-
 	void Chipset::Tick() {
-		const std::lock_guard execution_lock(emulator.access_mx);
+		const std::lock_guard execution_lock(host.execution_lock);
 		if (cpu_executing) return;
 		CpuExecutionScope execute(cpu_executing);
 		core->Tick();
 	}
 
 	void Chipset::Run(uint64_t budget) {
-		const std::lock_guard execution_lock(emulator.access_mx);
+		const std::lock_guard execution_lock(host.execution_lock);
 		if (cpu_executing) return;
 		CpuExecutionScope execute(cpu_executing);
 		core->Run(budget);
@@ -1263,7 +1255,7 @@ namespace casioemu {
 	void Chipset::TickU8() {
 		// * TODO: decrement delay counter, return if it's not 0
 
-		const bool ti = emulator.hardware_id == HW_TI_MATH_PRINT;
+		const bool ti = host.hardware_id == HW_TI_MATH_PRINT;
 		if (real_hardware || ti) {
 			GenerateTickForClock();
 
@@ -1334,15 +1326,15 @@ namespace casioemu {
 		++schedule_stats.ticks;
 	}
 	bool Chipset::StepTiMultiView(unsigned instructions) {
-		const std::lock_guard execution_lock(emulator.access_mx);
+		const std::lock_guard execution_lock(host.execution_lock);
 		if (cpu_executing) return false;
 		CpuExecutionScope execute(cpu_executing);
 		return core->Step(instructions);
 	}
 
 	void Chipset::EmulatorTick() {
-		const std::lock_guard execution_lock(emulator.access_mx);
-		if (emulator.hardware_id == HW_TI_MATH_PRINT) return;
+		const std::lock_guard execution_lock(host.execution_lock);
+		if (host.hardware_id == HW_TI_MATH_PRINT) return;
 		for (auto& peripheral : peripherals) {
 			switch (peripheral->clock_type) {
 			case CLOCK_LSCLK:
@@ -1355,15 +1347,9 @@ namespace casioemu {
 		}
 	}
 
-	void Chipset::UIEvent(SDL_Event event) {
-		const std::lock_guard execution_lock(emulator.access_mx);
-		for (auto peripheral : peripherals)
-			peripheral->UIEvent(event);
-	}
-
 	void Chipset::SaveStateAll(std::ostream& os) {
-		const std::lock_guard execution_lock(emulator.access_mx);
-		if (emulator.hardware_id == HW_TI_MATH_PRINT) {
+		const std::lock_guard execution_lock(host.execution_lock);
+		if (host.hardware_id == HW_TI_MATH_PRINT) {
 			Binary::Write(os, uint32_t{0x53560002});
 			TransferTiState([&](auto&... fields) { (Binary::Write(os, fields), ...); });
 		}
@@ -1387,7 +1373,7 @@ namespace casioemu {
 	}
 
 	void Chipset::LoadStateAll(std::istream& is) {
-		const std::lock_guard execution_lock(emulator.access_mx);
+		const std::lock_guard execution_lock(host.execution_lock);
 		// TI peripherals restore independently. Keep a complete rollback image so
 		// a later validation failure cannot leave the CPU and LCD at different times.
 		if (!core->TransactionalState()) {
@@ -1408,7 +1394,7 @@ namespace casioemu {
 	}
 
 	void Chipset::LoadStateUnchecked(std::istream& is) {
-		if (emulator.hardware_id == HW_TI_MATH_PRINT) {
+		if (host.hardware_id == HW_TI_MATH_PRINT) {
 			uint32_t version = 0;
 			Binary::Read(is, version);
 			if (!is || version != 0x53560002) throw std::runtime_error("Unsupported SmartView snapshot version");

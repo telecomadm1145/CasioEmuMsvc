@@ -7,6 +7,7 @@
 #include "Chipset/ePSCpu.h"
 #include "Emulator.hpp"
 #include "ModelConfig.h"
+#include "Peripheral/Keyboard.hpp"
 #include "Ext/Random.hpp"
 #include "Gui/Hooks.h"
 #include "Chipset/U8Jit.hpp"
@@ -536,6 +537,41 @@ void CheckWarmStandaloneDebugger(const std::filesystem::path& scratch, HardwareI
 	std::cout << "PASS debugger and edits, hardware=" << hardware << "\n";
 }
 
+void CheckNonUiKeyboard(const std::filesystem::path& scratch, HardwareId hardware) {
+	const auto name = "input-" + std::to_string(hardware) + ".bin";
+	auto image = EncodeWords({hardware == HW_TI_MULTI_VIEW ? uint16_t(0xf000) : uint16_t(0xc000)});
+	image.resize(0x20000, 0);
+	SaveImage(scratch / name, image);
+	auto model = SyntheticModel(hardware, name);
+	model.buttons.push_back({{10, 20, 12, 8}, 0x11, "", "", ""});
+	const auto read = [&](bool pointer) {
+		util::Random::seed(123);
+		Emulator emu(model, false, true, scratch.string());
+		auto* keyboard = emu.chipset.QueryInterface<IKeyboardAutomation>();
+		auto* contacts = emu.chipset.QueryInterface<IKeyboardPointerInput>();
+		Check(keyboard && contacts, "missing SDL-free keyboard interface");
+		keyboard->SetMinimumPressFilter(false);
+		std::vector<std::string> states{SaveMachine(emu)};
+		if (pointer) {
+			contacts->PointerButton(14, 24, 123, true, false);
+			const auto pressed = SaveMachine(emu);
+			contacts->PointerButton(14, 24, 456, false, false);
+			Check(SaveMachine(emu) == pressed, "different pointer released the touch key");
+		}
+		else keyboard->PressCode(0x11, true);
+		Check(SaveMachine(emu) != states.front(), "configured button press was not visible to the machine");
+		emu.chipset.Run(4000);
+		states.push_back(SaveMachine(emu));
+		if (pointer) contacts->PointerButton(14, 24, 123, false, false);
+		else keyboard->PressCode(0x11, false);
+		emu.chipset.Run(4000);
+		states.push_back(SaveMachine(emu));
+		return states;
+	};
+	Check(read(false) == read(true), "pointer and key automation produce different guest states");
+	std::cout << "PASS host-neutral input, hardware=" << hardware << "\n";
+}
+
 void CheckU8JitInvalidation(const std::filesystem::path& scratch) {
 	std::vector<uint8_t> image(0x60000, 0);
 	image[0] = 0x00; image[1] = 0x90;
@@ -578,7 +614,16 @@ void CheckU8JitInvalidation(const std::filesystem::path& scratch) {
 	SaveImage(scratch / "cw.bin", image);
 	Emulator cw(SyntheticModel(HW_CLASSWIZ, "cw.bin"), false, true, scratch.string());
 	auto& w = cw.chipset;
+	// This test enters the block engine directly rather than accepting the
+	// power-on interrupt; pin the same architecturally relevant inputs.
+	w.cpu.reg_csr = uint16_t{0};
+	w.cpu.reg_dsr = uint8_t{0};
+	w.cpu.impl_last_dsr = uint8_t{0};
+	w.cpu.fetch_addition = 2;
+	w.cpu.Debug().Reset();
 	w.cpu.Debug().SetStackTracking(false);
+	w.remap = false;
+	w.SegmentAccess = false;
 	U8Jit translations(cw);
 	U8JitContext ctx;
 	w.cpu.reg_pc = uint16_t(0x100);
@@ -622,6 +667,8 @@ int CheckJitDebuggerIntegration(const std::string& directory) {
 	for (auto hardware : {HW_EPS6800, HW_EPS6009, HW_EPS9500, HW_EPS6800_W192, HW_TI_MULTI_VIEW})
 		CheckWarmStandaloneDebugger(scratch, hardware);
 	CheckU8JitInvalidation(scratch);
+	CheckNonUiKeyboard(scratch, HW_EPS6800);
+	CheckNonUiKeyboard(scratch, HW_TI_MULTI_VIEW);
 	std::cout << "PASS cpu-jit-debug-check: breakpoint, step, watch, callback, cache, plugin APIs\n";
 	return 0;
 }

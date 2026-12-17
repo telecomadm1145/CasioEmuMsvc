@@ -3,7 +3,7 @@
 #include "MMU.hpp"
 #include "Emulator.hpp"
 #include "Peripheral/Peripheral.hpp"
-#include "Gui/Hooks.h"
+#include "CoreHooks.hpp"
 #include "InterruptSource.hpp"
 #include "TickProfile.hpp"
 #include "U8Jit.hpp"

@@ -36,3 +36,21 @@ endif()
 foreach(cpu IN ITEMS eps t4x)
     add_test(NAME "cpu-jit-${cpu}" COMMAND cemu_cpu_jit_check ${cpu})
 endforeach()
+
+# Prove actual Chipset translation units compile without SDL or ImGui include
+# directories. The separate host integration still supplies device factories,
+# presentation, and lock implementations at link time.
+add_library(cemu_chipset_no_ui OBJECT
+    "${CORES}/Chipset.cpp"
+    "${CORES}/CoreHooks.cpp")
+target_compile_features(cemu_chipset_no_ui PRIVATE cxx_std_20)
+target_include_directories(cemu_chipset_no_ui PRIVATE
+    "${EMU_ROOT}/src"
+    "${EMU_ROOT}/src/Ext"
+    "${EMU_ROOT}/src/Containers"
+    "${EMU_ROOT}/src/Peripheral"
+    "${CORES}"
+    "${CORES}/EPS6800Core")
+if(MSVC)
+    target_compile_options(cemu_chipset_no_ui PRIVATE /utf-8 /bigobj)
+endif()

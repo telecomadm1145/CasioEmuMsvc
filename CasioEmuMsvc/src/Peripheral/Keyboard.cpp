@@ -1,6 +1,9 @@
+#include <SDL.h>
+#include "Gui/SdlGeometry.hpp"
 #include "Keyboard.hpp"
 #include "Chipset/T4xCore.hpp"
 #include <SDL.h>
+#include "Gui/SdlGeometry.hpp"
 #include <SDL_image.h>
 
 #include "Chipset/Chipset.hpp"
@@ -76,7 +79,7 @@ namespace casioemu {
 		}
 	}
 
-	class Keyboard : public Peripheral, public IKeyboardAutomation {
+	class Keyboard : public Peripheral, public IKeyboardAutomation, public IKeyboardPointerInput {
 		MMURegion region_ko_mask, region_ko, region_ki, region_input_mode, region_input_filter;
 		uint16_t keyboard_out{}, keyboard_out_mask{};
 		// Zeroed: Tick() latches input_filter on the first tick, before firmware sets it.
@@ -145,7 +148,16 @@ namespace casioemu {
 			}
 		}
 		void Frame();
-		void UIEvent(SDL_Event& event);
+		void PointerButton(int x, int y, int64_t id, bool pressed, bool sticky) override {
+			if (pressed) PressAt(x, y, sticky, id);
+			else if (!sticky) ReleaseAt(x, y, id);
+		}
+		bool ToggleFactoryTest() override {
+			factory_test = !factory_test;
+			emulator.chipset.tiDiagMode = factory_test;
+			emulator.chipset.tiKey = 0xfe;
+			return factory_test;
+		}
 		void Uninitialise();
 		void PressButton(Button& button, bool stick, SDL_FingerID fingerId);
 		void ResetEpsCpuForPowerButton(Button& button);
@@ -164,12 +176,13 @@ namespace casioemu {
 		void RecalculateKI();
 		void RecalculateGhost();
 		void RecalculateEmuInput(); // Declaration for new function
-		bool AnyFingerPressing();	// Declaration for new function
 		void* QueryInterface(const char* name) override {
 			if (strcmp(name, typeid(IKeyboardAutomation).name()) == 0) {
 				return (IKeyboardAutomation*)this;
 			}
-			return 0;
+			if (strcmp(name, typeid(IKeyboardPointerInput).name()) == 0)
+				return static_cast<IKeyboardPointerInput*>(this);
+			return nullptr;
 		}
 		void SaveState(std::ostream& os) override {
 			os.write(reinterpret_cast<const char*>(&keyboard_out), sizeof(keyboard_out));
@@ -583,7 +596,7 @@ namespace casioemu {
 				button.type = Button::BT_RESET;
 			else
 				button.type = Button::BT_BUTTON;
-			button.rect = btn.rect;
+			button.rect = ToSdlRect(btn.rect);
 			button.code = code;
 			if (emulator.hardware_id == HW_TI_MATH_PRINT) {
 				int kimap[] = {7, 0, 1, 2, 3, 4, 5, 6};
@@ -728,115 +741,6 @@ namespace casioemu {
 		}
 	}
 
-	void Keyboard::UIEvent(SDL_Event& event) {
-		switch (event.type) {
-		case SDL_FINGERDOWN: {
-			// SDL_Log("Finger down: ID %lld at %f, %f", event.tfinger.fingerId, event.tfinger.x, event.tfinger.y);
-			int window_w, window_h;
-			SDL_GetWindowSize(emulator.window, &window_w, &window_h);
-			PressAt(event.tfinger.x * window_w, event.tfinger.y * window_h, false, event.tfinger.fingerId);
-		} break;
-		case SDL_FINGERUP: {
-			// SDL_Log("Finger up: ID %lld at %f, %f", event.tfinger.fingerId, event.tfinger.x, event.tfinger.y);
-			int window_w, window_h;
-			SDL_GetWindowSize(emulator.window, &window_w, &window_h);
-			ReleaseAt(event.tfinger.x * window_w, event.tfinger.y * window_h, event.tfinger.fingerId);
-		} break;
-		case SDL_MOUSEBUTTONDOWN:
-			// Mouse clicks do not carry finger ID, treat as new press or stick
-			// The PressAt/PressButton will handle if a button is already pressed by a finger
-			if (event.button.button == SDL_BUTTON_LEFT) {
-				PressAt(event.button.x, event.button.y, false, -1);
-			}
-			else if (event.button.button == SDL_BUTTON_RIGHT) {
-				PressAt(event.button.x, event.button.y, true, -1);
-			}
-			break;
-		case SDL_MOUSEBUTTONUP:
-			// Mouse up for left button might still call ReleaseAll if that's desired for mouse interaction
-			// However, this could conflict if a finger is still holding a button.
-			// For now, let mouse up release only if NOT pressed by a finger.
-			// This needs careful thought based on desired interaction for mixed mouse/touch.
-			// A simpler approach for now: MOUSEUP releases a button only if no finger is on it.
-			// Or, maintain current ReleaseAll for mouse for simplicity, and focus on finger distinctness.
-			if (event.button.button == SDL_BUTTON_LEFT) {
-				// Option 1: Try to release at cursor, but only if not finger-pressed
-				// (This is complex as ReleaseAt expects a fingerId or needs modification)
-				// Option 2: Keep ReleaseAll for mouse, assuming mouse is a global override.
-				// For now, let's stick to ReleaseAll for mouse left up, and ensure finger releases are specific.
-				// This means a mouse click could still clear finger presses.
-				// This is a point of potential conflict to revisit if mixed input is common.
-				bool button_released_by_mouse = false;
-				for (auto& button : buttons) {
-					if (ButtonContainsPoint(button, event.button.x, event.button.y)) {
-						if (button.pressed && button.pressingFingerId == -1 && !button.stuck) { // Only if pressed by mouse (no fingerId)
-							if (TryReleaseButton(button)) {
-								button_released_by_mouse = true;
-							}
-							// Recalculate after this loop if changes were made
-						}
-						break;
-					}
-				}
-				if (button_released_by_mouse) {
-					if (real_hardware)
-						RecalculateGhost();
-					else
-						RecalculateEmuInput(); // New function to update emu input state
-				}
-				else if (!AnyFingerPressing()) {
-					// If no fingers are pressing anything, and a mouse up occurs,
-					// it might be a general release action.
-					// This is debatable. For now, to minimize impact, only ReleaseAll if no fingers are active.
-					// ReleaseAll(); // Original behavior - potentially problematic with multi-touch
-				}
-			}
-			// Right mouse up does nothing to button.pressed state typically
-			break;
-
-		case SDL_KEYDOWN:
-		case SDL_KEYUP:
-			SDL_Keycode keycode = event.key.keysym.sym;
-			auto iterator = keyboard_map.find(keycode);
-			// printf("[Keyboard][Info] SDL_Keycode: %x(%s)\n", keycode, SDL_GetKeyName(keycode));
-#ifndef CASIOEMU_CORE_WEB
-			if (event.key.keysym.sym == SDLK_F12 && event.key.state == SDL_PRESSED) {
-				if (event.key.keysym.mod & KMOD_CTRL) {
-					return;
-				}
-				// Trigger screenshot when F12 is pressed
-				emulator.screenshot_requested.store(true);
-				printf("[Keyboard][Info] Screenshot requested via F12\n");
-				return;
-			}
-#endif
-			if (event.key.keysym.sym == SDLK_F11 && event.key.state) {
-				if (event.key.keysym.mod & KMOD_LCTRL) {
-					emulator.chipset.Reset();
-					return;
-				}
-				factory_test = !factory_test;
-				emulator.chipset.tiDiagMode = factory_test;
-				emulator.chipset.tiKey = 0xfe;
-				printf("Factory test/Ti Diag status: %d\n", factory_test);
-				return;
-			}
-			if (iterator == keyboard_map.end())
-				break;
-			if (event.key.state == SDL_PRESSED)
-				PressButton(buttons[iterator->second], false, iterator->second);
-			else {
-				if (TryReleaseButton(buttons[iterator->second])) {
-					if (real_hardware)
-						RecalculateGhost();
-					else
-						RecalculateEmuInput();
-				}
-			}
-			break;
-		}
-	}
-
 	void Keyboard::Uninitialise() {
 		DestroyButtonShapes();
 		for (auto& button : buttons) {
@@ -925,14 +829,6 @@ namespace casioemu {
 		return button.rect.x <= x && button.rect.y <= y && button.rect.x + button.rect.w > x && button.rect.y + button.rect.h > y;
 	}
 
-	bool Keyboard::AnyFingerPressing() {
-		for (const auto& button : buttons) {
-			if (button.pressed && button.pressingFingerId != -1) {
-				return true;
-			}
-		}
-		return false;
-	}
 
 	void Keyboard::RecalculateEmuInput() {
 		if (real_hardware)
@@ -1178,7 +1074,7 @@ namespace casioemu {
 					// SDL_Log("Finger %lld lifted from STUCK button %02X. Button remains pressed due to stuck state.", fingerId, button.code);
 				}
 				// If another finger is pressing it, or if it's stuck by another finger/mouse, this finger_up does nothing to its pressed state.
-				return; // Process only the first button found at coordinates
+				break; // Recompute the matrix after releasing the first matching button.
 			}
 		}
 

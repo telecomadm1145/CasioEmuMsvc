@@ -2,6 +2,7 @@
 #include "Peripheral.hpp"
 #include <MMURegion.hpp>
 #include <coroutine>
+#include <cstring>
 #include <future>
 #include <optional>
 #include <queue>

@@ -1,5 +1,6 @@
 #pragma once
 #include "Config.hpp"
+#include "Containers/FairRecursiveMutex.hpp"
 #include <SDL.h>
 #include <SDL_image.h>
 #include <atomic>
@@ -22,22 +23,6 @@ namespace casioemu {
 	class Chipset;
 	class CPU;
 	class MMU;
-
-	/**
-	 * A mutex that ensures that a thread cannot get the mutex right after it's released if there are another waiting thread.
-	 */
-	class FairRecursiveMutex {
-		std::mutex m;
-		std::thread::id holding;
-		int recursive_count;
-		std::queue<std::condition_variable> waiting;
-
-	public:
-		FairRecursiveMutex();
-		~FairRecursiveMutex();
-		void lock();
-		void unlock();
-	};
 
 	class Emulator {
 	public:
@@ -121,7 +106,7 @@ namespace casioemu {
 			void Setup(Uint64 cycles_per_second, unsigned int timer_interval);
 			void Reset();
 			Uint64 GetDelta();
-			Uint64 ticks_now, cycles_emulated, cycles_per_second;
+			uint64_t ticks_now, cycles_emulated, cycles_per_second;
 			unsigned int timer_interval;
 		} cycles;
 		/**

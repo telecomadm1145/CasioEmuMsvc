@@ -1,6 +1,9 @@
 #include "Emulator.hpp"
+#include "Gui/SdlGeometry.hpp"
 #include "Chipset/Chipset.hpp"
 #include "Chipset/CPU.hpp"
+#include "Peripheral/Peripheral.hpp"
+#include "Peripheral/Keyboard.hpp"
 #include "Logger.hpp"
 #include "ModelConfig.h"
 #include "ModelInfo.h"
@@ -20,6 +23,18 @@
 #include <utility>
 
 namespace casioemu {
+	ChipsetHost BindChipsetHost(Emulator& owner) {
+		return {owner.hardware_id, owner.ModelDefinition, owner.access_mx, owner.cycles_per_second,
+			owner.eps_timer1_source_hz, owner.cycles.cycles_per_second, owner.Paused,
+			[&owner](const std::string& path) { return owner.HasModelResource(path); },
+			[&owner](const std::string& path) { return owner.ReadModelResource(path); },
+			[&owner](const std::string& path, const std::vector<uint8_t>& data) {
+				owner.WriteModelSessionResource(path, data);
+			},
+			[&owner] { owner.qr_code.Reset(false); },
+			[&owner] { owner.qr_code.HandleStop(owner); }};
+	}
+
 	namespace {
 		unsigned int GetLimitedCyclesPerSecond(int hardware_id) {
 			switch (hardware_id) {
@@ -442,50 +457,58 @@ namespace casioemu {
 	}
 
 	void Emulator::UIEvent(SDL_Event event) {
-		if (headless)
-			return;
-		// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
+		if (headless) return;
+		const std::lock_guard execution_lock(access_mx);
+		if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
+			const bool pressed = event.key.state == SDL_PRESSED;
+			const auto key = event.key.keysym.sym;
 #ifndef CASIOEMU_CORE_WEB
-		if (event.type == SDL_KEYDOWN) {
-			if (event.key.keysym.sym == SDL_KeyCode::SDLK_F12) {
+			if (key == SDLK_F12 && pressed) {
 				if (event.key.keysym.mod & KMOD_CTRL) {
-					if (recording_active.load()) {
-						recording_stop_requested.store(true);
-					}
-					else {
-						recording_requested.store(true);
-					}
+					if (recording_active.load()) recording_stop_requested.store(true);
+					else recording_requested.store(true);
 				}
-				else {
-					screenshot_requested.store(true);
-				}
+				else screenshot_requested.store(true);
+				return;
 			}
-		}
 #endif
+			if (key == SDLK_F11 && pressed) {
+				if (event.key.keysym.mod & KMOD_LCTRL) chipset.Reset();
+				else if (auto* input = chipset.QueryInterface<IKeyboardPointerInput>())
+					logger::Info("Factory test/TI diagnostics: %d\n", input->ToggleFactoryTest());
+				return;
+			}
+			if (auto* keys = chipset.QueryInterface<IKeyboardAutomation>())
+				keys->HandleKeycode(key, pressed);
+			return;
+		}
+		if (emu_rect.w <= 0 || emu_rect.h <= 0) return;
+		auto* input = chipset.QueryInterface<IKeyboardPointerInput>();
+		if (!input) return;
+		const auto x = [&](float value) {
+			return int((value - emu_rect.x) * float(interface_background.dest.w) / emu_rect.w);
+		};
+		const auto y = [&](float value) {
+			return int((value - emu_rect.y) * float(interface_background.dest.h) / emu_rect.h);
+		};
 		switch (event.type) {
 		case SDL_MOUSEBUTTONDOWN:
 		case SDL_MOUSEBUTTONUP:
-			event.button.x -= emu_rect.x;
-			event.button.x *= (float)interface_background.dest.w / emu_rect.w;
-			event.button.y -= emu_rect.y;
-			event.button.y *= (float)interface_background.dest.h / emu_rect.h;
+			if (event.button.button == SDL_BUTTON_LEFT || event.button.button == SDL_BUTTON_RIGHT)
+				input->PointerButton(x(float(event.button.x)), y(float(event.button.y)), -1,
+					event.type == SDL_MOUSEBUTTONDOWN, event.button.button == SDL_BUTTON_RIGHT);
 			break;
 		case SDL_FINGERDOWN:
 		case SDL_FINGERUP: {
-			// std::swap(event.tfinger.x,event.tfinger.y);
-			int w, h;
-			SDL_GetWindowSize(window, &w, &h);
-			event.tfinger.x *= w;
-			event.tfinger.y *= h;
-
-			event.tfinger.x -= emu_rect.x;
-			event.tfinger.x *= (float)interface_background.dest.w / emu_rect.w;
-			event.tfinger.y -= emu_rect.y;
-			event.tfinger.y *= (float)interface_background.dest.h / emu_rect.h;
+			int width = 0, height = 0;
+			SDL_GetWindowSize(window, &width, &height);
+			input->PointerButton(x(event.tfinger.x * width), y(event.tfinger.y * height), event.tfinger.fingerId,
+				event.type == SDL_FINGERDOWN, false);
 			break;
 		}
+		default:
+			break;
 		}
-		chipset.UIEvent(event);
 	}
 
 	void Emulator::RunStartupScript() {
@@ -660,7 +683,7 @@ namespace casioemu {
 					SDL_RenderFillRect(renderer, &dest);
 					SDL_SetTextureColorMod(interface_texture, 255, 255, 255);
 					SDL_SetTextureAlphaMod(interface_texture, 255);
-					SDL_Rect tmp = interface_background.src;
+					SDL_Rect tmp = ToSdlRect(interface_background.src);
 					SDL_RenderCopy(renderer, interface_texture, &tmp, &dest);
 				}
 
@@ -670,7 +693,7 @@ namespace casioemu {
 				SDL_RenderGetScale(renderer, &old_scale_x, &old_scale_y);
 				SDL_RenderSetViewport(renderer, &dest);
 				SDL_RenderSetScale(renderer, static_cast<float>(uf), static_cast<float>(uf));
-				chipset.Frame();
+				chipset.VisitPeripherals([](Peripheral& device) { device.Frame(); });
 				SDL_RenderSetScale(renderer, old_scale_x, old_scale_y);
 				SDL_RenderSetViewport(renderer, &old_viewport);
 				emu_rect = dest;
@@ -693,9 +716,9 @@ namespace casioemu {
 		SDL_RenderClear(renderer);
 		SDL_SetTextureColorMod(interface_texture, 255, 255, 255);
 		SDL_SetTextureAlphaMod(interface_texture, 255);
-		SDL_Rect tmp = interface_background.src;
+		SDL_Rect tmp = ToSdlRect(interface_background.src);
 		SDL_RenderCopy(renderer, interface_texture, &tmp, nullptr);
-		chipset.Frame();
+		chipset.VisitPeripherals([](Peripheral& device) { device.Frame(); });
 
 		// resize and copy `tx` to screen
 		SDL_SetRenderTarget(renderer, nullptr);

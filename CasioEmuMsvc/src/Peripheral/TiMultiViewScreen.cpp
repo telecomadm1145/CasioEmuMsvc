@@ -1,4 +1,5 @@
 #include "TiMultiViewScreen.hpp"
+#include "Gui/SdlGeometry.hpp"
 #include "Chipset/Chipset.hpp"
 #include "Chipset/T4xCore.hpp"
 #include "Emulator.hpp"
@@ -213,7 +214,7 @@ namespace casioemu {
 			frame.screen_ink_alpha = alpha.data();
 			frame.logical_width = Width;
 			frame.logical_height = Height;
-			frame.lcd_dest = sprites[0].dest;
+			frame.lcd_dest = ToSdlRect(sprites[0].dest);
 			for (size_t i = 0; i < StatusCount(); ++i) {
 				const auto opacity = static_cast<uint8_t>(std::clamp(static_cast<int>(alpha[i]), 0, 255));
 				if (present[i + 1] && opacity)

@@ -2,13 +2,13 @@
 #include "Config.hpp"
 
 #include "Ext/AbsLoader.h"
+#include "ChipsetHost.hpp"
 #include "InterruptSource.hpp"
 #include "ICpuCore.hpp"
 #include "MMURegion.hpp"
 
 #include "Peripheral/ExternalInterrupts.hpp"
 #include "Peripheral/IOPorts.hpp"
-#include <SDL.h>
 #include <condition_variable>
 #include <filesystem>
 #include <forward_list>
@@ -52,6 +52,7 @@ namespace casioemu {
 
 	private:
 		std::forward_list<Peripheral*> peripherals;
+		ChipsetHost host;
 		void SetupU8Internals();
 		void SetupEpsInternals();
 		void ResetU8();
@@ -304,8 +305,10 @@ namespace casioemu {
 		const ScheduleStats& GetScheduleStats() const { return schedule_stats; }
 		void SaveTimingState(std::ostream& os);
 		void EmulatorTick();
-		void Frame();
-		void UIEvent(SDL_Event event);
+		// Host presentation may visit devices in composition order.
+		template<typename Visitor> void VisitPeripherals(Visitor&& visit) {
+			for (auto* peripheral : peripherals) visit(*peripheral);
+		}
 		void SaveStateAll(std::ostream& os);
 		void LoadStateAll(std::istream& is);
 		void PersistEpsRam();

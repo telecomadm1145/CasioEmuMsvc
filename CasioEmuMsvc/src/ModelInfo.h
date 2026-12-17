@@ -13,11 +13,6 @@
 struct Rect {
 	int x, y;
 	int w, h;
-#ifdef SDL_rect_h_
-	constexpr operator SDL_Rect() const {
-		return {x, y, w, h};
-	}
-#endif
 };
 namespace casioemu {
 	inline constexpr int BUTTON_KIKO_RESET = 0xFE;

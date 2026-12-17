@@ -1,7 +1,6 @@
 #pragma once
 #include "Config.hpp"
 
-#include <SDL.h>
 #include <any>
 #include <iosfwd>
 #include <cstdint>
@@ -36,7 +35,6 @@ namespace casioemu {
 		virtual void Tick() {}
 		virtual void TickAfterInterrupts() {}
 		virtual void Frame() {}
-		virtual void UIEvent(SDL_Event& event) {}
 		virtual void Reset() {}
 		virtual void ResetLSCLK() {}
 		virtual void* QueryInterface(const char*) { return 0; }

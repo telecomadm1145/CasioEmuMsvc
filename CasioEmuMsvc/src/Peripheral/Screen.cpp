@@ -18,6 +18,7 @@
 
 */
 #include "Screen.hpp"
+#include "Gui/SdlGeometry.hpp"
 #include "TiMultiViewScreen.hpp"
 #include "TiLcdTarget.hpp"
 #include "ScreenOutput.hpp"
@@ -2038,7 +2039,7 @@ n为行扫描计数，[0xF03B] = ( ( n / ( [0xF036] == 0 ? 64 : [0xF035] ) ) % 2
 		}
 
 		static constexpr auto SPR_PIXEL = 0;
-		SDL_Rect dest = Screen<hardware_id>::sprite_info[SPR_PIXEL].dest;
+		SDL_Rect dest = ToSdlRect(Screen<hardware_id>::sprite_info[SPR_PIXEL].dest);
 		const bool board_screen_slot = !emulator.ModelDefinition.board_path.empty();
 		const bool segment_lcd = IsEpsSegmentLcd(hardware_id);
 		int logical_width = 0;

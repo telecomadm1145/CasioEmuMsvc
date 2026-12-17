@@ -6,7 +6,7 @@
 #include "T4xCore.hpp"
 #include "ePSCpu.h"
 #include "Emulator.hpp"
-#include "Gui/Hooks.h"
+#include "CoreHooks.hpp"
 #include "Logger.hpp"
 #include "Peripheral/Peripheral.hpp"
 #include "Peripheral/Screen.hpp"
@@ -144,7 +144,7 @@ public:
 		for (auto* peripheral : chip.peripherals) peripheral->Reset();
 		core->Reset();
 		chip.run_mode = Chipset::RM_RUN;
-		chip.emulator.qr_code.Reset(false);
+		chip.host.did_reset();
 	}
 	void Break() override {
 		InterruptEventArgs args{};
