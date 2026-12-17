@@ -82,9 +82,13 @@
     <ClCompile Include="src\Ext\vibration.cpp" />
     <ClCompile Include="src\Plugin\PluginMan.cpp" />
     <ClCompile Include="src\Plugin\PluginApi_Impl.cpp" />
-    <ClCompile Include="third_party\asmjit\src\**\*.cpp" />
     <ClCompile Include="src\Ext\ConsoleText.cpp" />
     <ClCompile Include="src\Ext\GameBuffer.cpp" />
+    <ClCompile Include="src\Chipset\StandaloneJit.cpp" />
+    <ClCompile Include="src\Chipset\T4xCore.cpp" />
+    <ClCompile Include="src\Chipset\T4xDebugger.cpp" />
+    <ClCompile Include="src\Chipset\U8Jit*.cpp" />
+    <ClCompile Include="src\Chipset\EPS6800Core\*.c" />
     <ClCompile Include="src\Chipset\ePSCpu.cpp" />
     <ClCompile Include="src\Ext\ePSDisas.cpp" />
     <ClCompile Include="src\Gui\ThemeManager.cpp" />
@@ -110,7 +114,7 @@
     <ClCompile Include="src\Gui\imgui\TextEditor.cpp" />
     <ClCompile Include="src\Rop\Compiler.h" />
     <ClCompile Include="src\Rop\RopCompilerUI.cpp" />
-    <ClCompile Include="third_party\asmjit\src\**\*.cpp" />
+    <ClCompile Include="third_party\asmjit\asmjit\**\*.cpp" />
     <ClCompile Include="src\Gui\TouchMouseTranslator.cpp" />
     <ClCompile Include="src\Ext\DiscordRPC.cpp" />
   </ItemGroup>
@@ -224,6 +228,10 @@
     <ClInclude Include="src\Ext\Unicode.h" />
     <ClInclude Include="src\Gui\FileDialog.hpp" />
     <ClInclude Include="src\Gui\UIScaling.h" />
+    <ClInclude Include="src\Chipset\StandaloneJit.hpp" />
+    <ClInclude Include="src\Chipset\T4xCore.hpp" />
+    <ClInclude Include="src\Chipset\U8Jit*.hpp" />
+    <ClInclude Include="src\Chipset\EPS6800Core\*.h" />
     <ClInclude Include="src\Chipset\ePSCpu.h" />
     <ClInclude Include="src\Ext\ePSDisas.h" />
     <ClInclude Include="src\Ext\Random.hpp" />
@@ -247,7 +255,7 @@
     <ClInclude Include="src\Ext\TextEditor.h" />
     <ClInclude Include="src\Gui\imgui\TextEditor.h" />
     <ClInclude Include="src\Rop\RopCompilerUI.h" />
-    <ClInclude Include="third_party\asmjit\src\**\*.h" />
+    <ClInclude Include="third_party\asmjit\asmjit\**\*.h" />
     <ClInclude Include="src\Gui\TouchMouseTranslator.h" />
     <ClInclude Include="src\Ext\DiscordRPC.h" />
   </ItemGroup>

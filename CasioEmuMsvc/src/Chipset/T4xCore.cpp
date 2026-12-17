@@ -23,6 +23,7 @@ namespace casioemu {
 		const std::lock_guard lock(mutex);
 		if (bytes.empty() || bytes.size() > rom.size() * 2 || bytes.size() % 2)
 			return false;
+		jit.Flush();
 		rom.fill(0);
 		for (size_t i = 0; i < bytes.size() / 2; ++i)
 			rom[i] = bytes[2 * i] | (bytes[2 * i + 1] << 8);
@@ -95,6 +96,7 @@ namespace casioemu {
 	}
 	void T4xCore::WriteCodeWord(uint16_t address, uint16_t value) {
 		const std::lock_guard lock(mutex);
+		if (rom[address] != value) jit.Flush();
 		rom[address] = value;
 	}
 	uint8_t T4xCore::ReadCodeByte(unsigned address) const {
@@ -105,6 +107,7 @@ namespace casioemu {
 		const std::lock_guard lock(mutex);
 		auto& word = rom.at(address / 2);
 		const unsigned shift = (address & 1) * 8;
+		if (uint8_t(word >> shift) != value) jit.Flush();
 		word = (word & ~(0xFFu << shift)) | (unsigned(value) << shift);
 	}
 	void T4xCore::SetPc(uint16_t address) {
@@ -743,6 +746,15 @@ namespace casioemu {
 	unsigned T4xCore::RunInstructionsLocked(unsigned count) {
 		unsigned executed = 0;
 		while (executed < count && BeforeInstruction()) {
+			if (jit.Enabled()) {
+				const unsigned n = jit.RunT4x(*this, count - executed);
+				if (n) {
+					executed += n;
+					AfterInstruction();
+					continue;
+				}
+				++jit.stats.interpreted;
+			}
 			try { StepInstruction(); }
 			catch (...) { tracking_memory = false; throw; }
 			++executed;

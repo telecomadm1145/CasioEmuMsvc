@@ -35,6 +35,9 @@ struct mmio_state {
 	uint32_t debug_access_suppression;
 };
 
+/* Only valid for direct addresses 0x80..0xff. All SFR and indirect
+ * accesses must go through the regular bus. */
+uint32_t mmio_direct_ram_address(const struct mmio_state *state, uint8_t addr);
 void mmio_connect_peripherals_state(
 	struct mmio_state *state,
 	struct kbd_state *kbd,

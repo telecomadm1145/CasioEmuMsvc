@@ -9,12 +9,23 @@
 #include <vector>
 #include <map>
 #include "CoreDebug.hpp"
+#include "StandaloneJit.hpp"
 
 namespace casioemu {
 	// T4x word-addressed CPU and MultiView machine. Memory units are explicit:
 	// WRAM and registers contain nibbles; DRAM and ROM input contain bytes.
 	class T4xCore {
+		friend class StandaloneJit;
+		StandaloneJit jit;
 	public:
+		void SetJitEnabled(bool enabled) {
+			const std::lock_guard lock(mutex);
+			jit.SetEnabled(enabled);
+		}
+		StandaloneJitStats JitStats() const {
+			const std::lock_guard lock(mutex);
+			return jit.Stats();
+		}
 		static constexpr unsigned Width = 96, Height = 31, BodyBytes = 372, LcdBytes = 384;
 		static constexpr unsigned LcdControlRegister = 22, LcdContrastRegister = 37;
 		explicit T4xCore(unsigned dram_banks = 8);

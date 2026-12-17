@@ -746,7 +746,7 @@ namespace casioemu {
 
 	void Emulator::SetJitEnabled(bool enabled) {
 		const std::lock_guard execution_lock(access_mx);
-		chipset.cpu.SetInterpreter(enabled ? CPU::Interpreter::Jit : CPU::Interpreter::Reference);
+		chipset.Core().SetJitEnabled(enabled);
 	}
 
 	void Emulator::SetPaused(bool _paused) {

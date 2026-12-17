@@ -636,6 +636,7 @@ if(CASIOEMU_BUILD_HEADLESS_TOOLS AND BUILD_EXECUTABLE AND NOT CASIOEMU_WEB AND N
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/debug_checks.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/mmu_checks.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/jit_checks.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/standalone_jit_checks.cpp
         ${HEADLESS_SOURCES}
         "${monocypher_SOURCE_DIR}/src/monocypher.c"
         "${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c"
@@ -687,6 +688,7 @@ if(CASIOEMU_BUILD_HEADLESS_TOOLS AND ANDROID)
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/debug_checks.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/mmu_checks.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/jit_checks.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/headless/standalone_jit_checks.cpp
         ${HEADLESS_SOURCES}
         "${monocypher_SOURCE_DIR}/src/monocypher.c"
         "${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c"

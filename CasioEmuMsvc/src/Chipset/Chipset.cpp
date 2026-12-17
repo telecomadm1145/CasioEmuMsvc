@@ -147,6 +147,10 @@ namespace casioemu {
 				InterruptEventArgs args{index};
 				RaiseEvent(on_eps_interrupt, *this, args);
 				RaiseEvent(on_interrupt, *this, args);
+			},
+			[] {
+				return on_eps_memory_read || on_eps_memory_write ||
+					on_core_memory_read || on_core_memory_write;
 			});
 	}
 

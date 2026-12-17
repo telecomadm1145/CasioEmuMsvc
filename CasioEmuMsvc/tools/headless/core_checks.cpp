@@ -228,6 +228,78 @@ void CheckT4x(const std::filesystem::path& scratch) {
 	std::cout << "PASS T4x\n";
 }
 
+// Run the same settings path as the desktop. Unlike the core-only tests,
+// this checks the chipset scheduler, adapter-owned hook dispatchers, budget
+// remainders and a live JIT -> interpreter -> JIT switch.
+void CheckStandaloneSwitch(const std::filesystem::path& scratch, HardwareId hardware) {
+	const bool t4 = hardware == HW_TI_MULTI_VIEW;
+	const std::vector<uint16_t> loop = t4
+		? std::vector<uint16_t>{0x5011, 0x4091, 0x3c10, 0x0801, 0x3840, 0xf001}
+		: std::vector<uint16_t>{0x4300, 0x4e01, 0x2180, 0x4a01, 0x1380, 0x0c80, 0x7481, 0xc003};
+	std::vector<uint8_t> rom(0x20000);
+	for (size_t i = 0; i < loop.size(); ++i) {
+		rom[2 * i] = static_cast<uint8_t>(loop[i]);
+		rom[2 * i + 1] = static_cast<uint8_t>(loop[i] >> 8);
+	}
+	const auto filename = "jit-" + std::to_string(hardware) + ".bin";
+	std::ofstream file(scratch / filename, std::ios::binary);
+	file.write(reinterpret_cast<const char*>(rom.data()), rom.size()); file.close();
+	Check(bool(file), "cannot create synthetic JIT test image");
+	auto run = [&](bool enable) {
+		util::Random::seed(123);
+		Emulator emu(SyntheticModel(hardware, filename), false, true, scratch.string());
+		Check(emu.chipset.Core().SupportsJit() == StandaloneJit::Supported(), "wrong JIT capability");
+		auto stats = [&] { return t4 ? emu.chipset.t4x->JitStats() : emu.chipset.epscpu->JitStats(); };
+		std::vector<std::string> states;
+		auto record = [&] {
+			Check(!emu.GetPaused(), "unexpected CPU stop");
+			states.push_back(t4 ? Save(*emu.chipset.t4x) : Save(*emu.chipset.epscpu));
+			states.push_back(std::to_string(emu.frame_cycle_remainder.load()));
+			if (!t4) {
+				const auto snap = emu.chipset.epscpu->DebugSnapshot();
+				states.push_back(std::to_string(snap.instruction_count));
+				states.push_back(std::to_string(snap.cycle_count));
+			}
+		};
+		emu.SetJitEnabled(enable);
+		for (auto budget : {1u, 998u, 1u, 3000u, 8401u}) {
+			emu.chipset.Run(budget);
+			record();
+		}
+		const auto warm = stats();
+		Check(!warm.compile_failures, "JIT failed to compile via Emulator");
+		Check((warm.native_instructions > 0) == (enable && StandaloneJit::Supported()),
+			"Emulator JIT setting did not reach active CPU");
+		emu.SetJitEnabled(false);
+		emu.chipset.Run(4000);
+		record();
+		Check(stats().native_instructions == warm.native_instructions, "JIT still executing while off");
+		emu.SetJitEnabled(enable);
+		std::string trace;
+		on_core_memory_write = [&](Chipset& sender, MemoryEventArgs& args) {
+			Check(&sender == &emu.chipset, "wrong memory hook sender");
+			trace += std::to_string(args.offset) + ":" + std::to_string(args.value) + ";";
+		};
+		try { emu.chipset.Run(4000); }
+		catch (...) { on_core_memory_write = nullptr; throw; }
+		on_core_memory_write = nullptr;
+		Check(!trace.empty(), "JIT skipped subscribed memory observer");
+		states.push_back(std::move(trace));
+		record();
+		emu.chipset.Run(8000);
+		record();
+		const auto end = stats();
+		if (enable && StandaloneJit::Supported())
+			Check(end.native_instructions > warm.native_instructions && !end.compile_failures,
+				"did not resume JIT after observer removal");
+		if (enable) std::cout << "Adapter hardware=" << hardware << " native="
+			<< end.native_instructions << " interpreter=" << end.interpreted << '\n';
+		return states;
+	};
+	const auto expected = run(false);
+	Check(expected == run(true), "integrated JIT execution differs from interpreter");
+}
+
 void InitU8(Emulator& emu) {
 	auto& cpu = emu.chipset.cpu;
 	for (auto& reg : cpu.reg_r) reg = uint8_t{0};
@@ -294,6 +366,16 @@ void CheckPortableRandom() {
 }
 } // namespace
 
+int CheckStandaloneIntegration(const std::string& directory) {
+	const auto scratch = std::filesystem::absolute(directory);
+	Check(std::filesystem::create_directories(scratch), "pass a new directory for synthetic test files");
+	for (const auto hardware : {casioemu::HW_EPS6800, casioemu::HW_EPS6009, casioemu::HW_EPS9500,
+			casioemu::HW_EPS6800_W192, casioemu::HW_TI_MULTI_VIEW})
+		CheckStandaloneSwitch(scratch, hardware);
+	std::cout << "PASS Emulator::SetJitEnabled / Chipset::Run, all standalone CPU variants\n";
+	return 0;
+}
+
 int CheckCpuCoreAdapters(const std::string& u8_directory, const std::string& scratch_directory) {
 	const auto scratch = std::filesystem::absolute(scratch_directory);
 	std::filesystem::create_directories(scratch);
@@ -305,5 +387,48 @@ int CheckCpuCoreAdapters(const std::string& u8_directory, const std::string& scr
 	}
 	CheckT4x(scratch);
 	std::cout << "Core adapter checks passed\n";
+	return 0;
+}
+
+// Local model workload, distinct from the U8-only schedule and trace tools.
+// The reference and native passes use the same public model loader and budget
+// scheduler as the desktop. Save only guest state, never a host JIT cache.
+int CheckStandaloneModel(const std::string& directory, uint64_t frames) {
+	Check(frames > 0 && frames <= 1000, "cpu-jit-model expects 1..1000 frames");
+	casioemu::ModelInfo model{};
+	std::string error;
+	if (!casioemu::LoadModelInfoFromFolder(directory, model, nullptr, &error))
+		throw std::runtime_error("cannot load model: " + error);
+	const bool t4 = model.hardware_id == casioemu::HW_TI_MULTI_VIEW;
+	Check(t4 || casioemu::IsEpsFamily(model.hardware_id), "use engine-check for nX-U8/U16");
+	std::vector<std::string> expected;
+	expected.reserve(static_cast<size_t>(frames));
+	for (bool enable : {false, true}) {
+		util::Random::seed(123);
+		casioemu::Emulator emu(model, false, true, directory);
+		emu.SetJitEnabled(enable);
+		for (uint64_t frame = 0; frame < frames; ++frame) {
+			emu.chipset.Run(t4 ? 1000 : 4000);
+			Check(!emu.GetPaused(), "model stopped; check the ROM or debug hooks");
+			auto data = t4 ? Save(*emu.chipset.t4x) : Save(*emu.chipset.epscpu);
+			if (!t4) {
+				const auto snap = emu.chipset.epscpu->DebugSnapshot();
+				data += ":" + std::to_string(snap.instruction_count) + ":" + std::to_string(snap.cycle_count);
+			}
+			data += ":" + std::to_string(emu.frame_cycle_remainder.load()) + ":" +
+				std::to_string(emu.eps_timer1_cycle_remainder.load());
+			if (!enable) expected.push_back(std::move(data));
+			else if (expected[frame] != data)
+				throw std::runtime_error("standalone model mismatch after frame " + std::to_string(frame + 1));
+		}
+		if (enable) {
+			const auto stats = t4 ? emu.chipset.t4x->JitStats() : emu.chipset.epscpu->JitStats();
+			Check(!stats.compile_failures, "native code installation failed");
+			std::cout << "PASS " << frames << " frames; native=" << stats.native_instructions
+				<< " interpreter=" << stats.interpreted << " translations=" << stats.blocks << '\n';
+			if (!stats.native_instructions)
+				std::cout << "No native instructions executed: check host support and workload.\n";
+		}
+	}
 	return 0;
 }

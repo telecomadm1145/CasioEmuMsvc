@@ -66,6 +66,17 @@ void machine_state_advance_instruction_cycles(
 	bool tick_fast_timers,
 	uint32_t timer1_cycles
 );
+/* Native leaf ABI. pc and operand are word units. The leaf may touch only
+ * status, internal registers and the single, pretranslated direct RAM cell.
+ * It never calls a helper or schedules a timer. A null cell means no RAM.
+ * Returns the proposed PC; the machine owns commit and peripheral ordering. */
+typedef uint32_t (*machine_native_instruction)(
+	uint8_t *status, uint8_t *regs, uint8_t *cell, uint32_t next_pc, uint32_t operand);
+bool machine_state_try_native_instruction(
+	struct machine_state *state, machine_native_instruction native,
+	uint32_t instruction, uint8_t ram_addr, uint32_t timer_cycles,
+	bool tick_fast_timers, uint32_t timer1_cycles);
+
 /* Timer1's independent oscillator runs in both active and Idle modes. */
 void machine_state_tick_timer1(struct machine_state *state, uint32_t cycles);
 void machine_state_tick_idle_timer1(struct machine_state *state, uint32_t cycles);

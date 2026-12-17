@@ -8,6 +8,7 @@
 #endif
 #include "Ui.hpp"
 #include "Chipset/U8Jit.hpp"
+#include "Chipset/Chipset.hpp"
 #include <Gui.h>
 #include <Localization.h>
 #include <fstream>
@@ -67,7 +68,7 @@ public:
 #ifdef __ANDROID__
 		ImGui::Checkbox("Ui.DisableVibration"_lc, &setting_DisableVibration);
 #endif
-		if (casioemu::U8Jit::Supported()) {
+		if (m_emu ? m_emu->chipset.Core().SupportsJit() : casioemu::U8Jit::Supported()) {
 			bool enable_jit = settings.enableJit;
 			if (ImGui::Checkbox("Ui.EnableJit"_lc, &enable_jit)) {
 				settings.enableJit = enable_jit;

@@ -147,11 +147,13 @@ namespace casioemu {
 		std::function<bool(uint32_t, uint32_t, uint8_t)> instruction,
 		std::function<void(uint32_t, uint32_t, bool, uint32_t, const std::string&)> function,
 		std::function<bool(uint32_t, uint8_t&, bool)> memory,
-		std::function<void(uint8_t)> interrupt) {
+		std::function<void(uint8_t)> interrupt,
+		std::function<bool()> memory_observed) {
 		const std::lock_guard lock(state_mutex_);
 		instruction_hook_ = std::move(instruction);
 		function_hook_ = std::move(function);
 		memory_hook_ = std::move(memory);
+		memory_observed_ = std::move(memory_observed);
 		interrupt_hook_ = std::move(interrupt);
 	}
 
@@ -336,8 +338,16 @@ namespace casioemu {
 		 * Timer1 uses the host oscillator budget when supplied, otherwise
 		 * the legacy weighted divider. Keyboard debounce remains paced
 		 * per instruction. */
-		machine_state_advance_instruction_cycles(state_, base_cycles, tick_timer,
-			timer1_cycles.value_or(advance_timer ? base_cycles : 0));
+		const uint32_t slow_cycles = timer1_cycles.value_or(advance_timer ? base_cycles : 0);
+		bool native = false;
+		if (jit.Enabled()) {
+			const bool observe = !memory_breakpoints_.empty() ||
+				(memory_hook_ && (!memory_observed_ || memory_observed_()));
+			native = jit.RunEps(state_, instruction, observe, base_cycles, tick_timer, slow_cycles);
+			if (!native) ++jit.stats.interpreted;
+		}
+		if (!native)
+			machine_state_advance_instruction_cycles(state_, base_cycles, tick_timer, slow_cycles);
 		++instruction_count_;
 
 		const uint32_t pc_after = machine_state_debug_program_counter(state_);

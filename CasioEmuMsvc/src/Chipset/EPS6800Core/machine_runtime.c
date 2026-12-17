@@ -74,6 +74,43 @@ void machine_state_advance_instruction_cycles(
 		state, timer_cycles, 1, tick_fast_timers, timer1_cycles);
 }
 
+bool machine_state_try_native_instruction(
+	struct machine_state *state, machine_native_instruction native,
+	uint32_t instruction, uint8_t ram_addr, uint32_t timer_cycles,
+	bool tick_fast_timers, uint32_t timer1_cycles
+) {
+	if (!state || !native || (ram_addr && ram_addr < 0x80))
+		return false;
+	struct cpu_state *cpu = &state->cpu;
+	struct mmio_state *mmio = &state->mmio;
+	/* cpu_loop_state can change PC before fetching. RPT, trace, pending
+	 * interrupts and stopped clocks always use that exact path. */
+	if (cpu->int_pending || cpu->rpt_target_pc || cpu->sleep_repeat_pc ||
+		cpu->trace.write_fn || (cpu->mode != CPU_MODE_SLOW && cpu->mode != CPU_MODE_FAST))
+		return false;
+	const bool pch = eps_has_pch(mmio->variant);
+	uint8_t *r = mmio->regs;
+	const uint32_t mirror = r[REG_PCL] | ((uint32_t)r[REG_PCM] << 8) |
+		(pch ? (uint32_t)r[REG_PCH] << 16 : 0);
+	if (cpu->pc != mirror)
+		return false;
+	uint8_t *cell = NULL;
+	if (ram_addr) {
+		const uint32_t address = mmio_direct_ram_address(mmio, ram_addr);
+		if (address >= MMIO_RAM_COUNT)
+			return false;
+		cell = &mmio->ram[address];
+	}
+	const uint32_t pc = native(&cpu->status, r, cell, cpu->pc + 1, instruction & 0xffffu);
+	cpu->pc = pc;
+	r[REG_PCL] = (uint8_t)pc;
+	r[REG_PCM] = (uint8_t)(pc >> 8);
+	if (pch)
+		r[REG_PCH] = (uint8_t)(pc >> 16);
+	machine_state_tick_scheduled_peripherals(state, timer_cycles, 1, tick_fast_timers, timer1_cycles);
+	return true;
+}
+
 void machine_state_tick_timer1(struct machine_state *state, uint32_t cycles) {
 	if (state && cycles != 0 && state->cpu.mode != CPU_MODE_SLEEP)
 		timer_tick_idle_state(&state->timer, cycles);

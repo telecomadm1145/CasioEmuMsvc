@@ -7,6 +7,7 @@
  */
 #pragma once
 #include "CoreDebug.hpp"
+#include "StandaloneJit.hpp"
 
 #include "EpsVariant.h"
 
@@ -107,6 +108,17 @@ namespace casioemu {
 	};
 
 	class ePSCPU {
+		friend class StandaloneJit;
+		StandaloneJit jit;
+	public:
+		void SetJitEnabled(bool enabled) {
+			const std::lock_guard lock(state_mutex_);
+			jit.SetEnabled(enabled);
+		}
+		StandaloneJitStats JitStats() const {
+			const std::lock_guard lock(state_mutex_);
+			return jit.Stats();
+		}
 	private:
 		class StateMutex {
 			std::mutex mutex_;
@@ -188,6 +200,8 @@ namespace casioemu {
 		std::function<void(uint32_t, uint32_t, bool, uint32_t, const std::string&)> function_hook_;
 		std::function<bool(uint32_t, uint8_t&, bool)> memory_hook_;
 		std::function<void(uint8_t)> interrupt_hook_;
+		// The chipset installs a permanent dispatcher, even with no listeners.
+		std::function<bool()> memory_observed_;
 		EpsVariant variant_;
 		bool lcd_history_enabled_{};
 		bool lcd_history_incomplete_{};
@@ -236,7 +250,8 @@ namespace casioemu {
 			std::function<bool(uint32_t, uint32_t, uint8_t)> instruction,
 			std::function<void(uint32_t, uint32_t, bool, uint32_t, const std::string&)> function,
 			std::function<bool(uint32_t, uint8_t&, bool)> memory,
-			std::function<void(uint8_t)> interrupt);
+			std::function<void(uint8_t)> interrupt,
+			std::function<bool()> memory_observed = {});
 		void Reset();
 		void ClearRamAndReset();
 		void SetTimerCycleDivisor(uint32_t divisor);

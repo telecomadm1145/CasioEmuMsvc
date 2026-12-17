@@ -71,6 +71,10 @@ public:
 	virtual void OnPauseChanged(bool) {}
 	virtual bool ReloadRom(std::vector<uint8_t> data, std::string& error) = 0;
 	virtual ICpuDebug& Debug() = 0;
+	// Enabled is a user preference. Each engine can fall back at individual
+	// instruction boundaries for debug events and unsupported opcodes.
+	virtual bool SupportsJit() const { return false; }
+	virtual void SetJitEnabled(bool) {}
 };
 
 std::unique_ptr<ICpuCore> MakeCpuCore(Chipset& chipset);

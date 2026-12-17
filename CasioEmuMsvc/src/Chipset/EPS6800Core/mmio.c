@@ -56,7 +56,7 @@ static bool mmio_direct_normal_register(const struct mmio_state *state, uint8_t 
 
 static bool mmio_read_peripheral(struct mmio_state *state, uint8_t addr, uint8_t *byte);
 
-static uint32_t mmio_direct_ram_address(const struct mmio_state *state, uint8_t addr) {
+uint32_t mmio_direct_ram_address(const struct mmio_state *state, uint8_t addr) {
 	return mmio_variant_ram_address(state, state->regs[REG_BSR], addr);
 }
 

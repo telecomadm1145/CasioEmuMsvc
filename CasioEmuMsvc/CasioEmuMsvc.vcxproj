@@ -189,7 +189,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <AdditionalOptions>/FS /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit;third_party\miniz;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DebugInformationFormat>EditAndContinue</DebugInformationFormat>
       <DisableSpecificWarnings>
@@ -217,7 +217,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <AdditionalOptions>/FS /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit;third_party\miniz;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <DisableSpecificWarnings>
@@ -247,7 +247,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <AdditionalOptions>/FS /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit;third_party\miniz;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <DisableSpecificWarnings>
@@ -282,7 +282,7 @@
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <FloatingPointModel>Fast</FloatingPointModel>
       <CreateHotpatchableImage>false</CreateHotpatchableImage>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit;third_party\miniz;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DisableSpecificWarnings>
       </DisableSpecificWarnings>
@@ -311,7 +311,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <AdditionalOptions>/FS /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit;third_party\miniz;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DebugInformationFormat>EditAndContinue</DebugInformationFormat>
       <DisableSpecificWarnings>
@@ -339,7 +339,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <AdditionalOptions>/FS /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit;third_party\miniz;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <DisableSpecificWarnings>
@@ -369,7 +369,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <AdditionalOptions>/FS /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit;third_party\miniz;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <DisableSpecificWarnings>
@@ -404,7 +404,7 @@
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <FloatingPointModel>Fast</FloatingPointModel>
       <CreateHotpatchableImage>false</CreateHotpatchableImage>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit;third_party\miniz;System;</AdditionalIncludeDirectories>
       <InlineFunctionExpansion>Disabled</InlineFunctionExpansion>
       <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
@@ -433,6 +433,13 @@
     <ClCompile Include="..\discord-rpc\src\dllmain.cpp" />
     <ClCompile Include="..\discord-rpc\src\rpc_connection.cpp" />
     <ClCompile Include="..\discord-rpc\src\serialization.cpp" />
+    <ClCompile Include="src\Chipset\StandaloneJit.cpp" />
+    <ClCompile Include="src\Chipset\T4xCore.cpp" />
+    <ClCompile Include="src\Chipset\T4xDebugger.cpp" />
+    <ClCompile Include="src\Chipset\U8Jit*.cpp" />
+    <ClCompile Include="src\Chipset\EPS6800Core\*.c">
+      <ObjectFileName>$(IntDir)eps_%(Filename).obj</ObjectFileName>
+    </ClCompile>
     <ClCompile Include="src\Chipset\ePSCpu.cpp" />
     <ClCompile Include="src\Ext\cam\cam.cc" />
     <ClCompile Include="src\Ext\cam\hct.cc" />
@@ -531,7 +538,7 @@
     <ClCompile Include="src\Ext\U8Disas.cpp" />
     <ClCompile Include="src\Peripheral\VoltageLevelSupervisor.cpp" />
     <ClCompile Include="src\Ext\vibration.cpp" />
-    <ClCompile Include="third_party\asmjit\src\**\*.cpp" />
+    <ClCompile Include="third_party\asmjit\asmjit\**\*.cpp" />
     <ClCompile Include="src\Snapshot.cpp" />
     <ClCompile Include="src\Gui\SnapshotWindow.cpp" />
     <ClCompile Include="third_party\miniz\miniz.c" />
@@ -541,6 +548,10 @@
     <ClCompile Include="src\Gui\TouchMouseTranslator.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="src\Chipset\StandaloneJit.hpp" />
+    <ClInclude Include="src\Chipset\T4xCore.hpp" />
+    <ClInclude Include="src\Chipset\U8Jit*.hpp" />
+    <ClInclude Include="src\Chipset\EPS6800Core\*.h" />
     <ClInclude Include="src\Chipset\ePSCpu.h" />
     <ClInclude Include="src\Ext\cam\cam.h" />
     <ClInclude Include="src\Ext\cam\hct.h" />
@@ -674,7 +685,7 @@
     <ClInclude Include="src\Ext\vibration.h" />
     <ClInclude Include="src\Gui\Gui.h" />
     <ClInclude Include="src\locales\lang.h" />
-    <ClInclude Include="third_party\asmjit\src\**\*.h" />
+    <ClInclude Include="third_party\asmjit\asmjit\**\*.h" />
     <ClInclude Include="src\Gui\TouchMouseTranslator.h" />
   </ItemGroup>
   <ItemGroup>

@@ -1,6 +1,7 @@
 #include "ICpuCore.hpp"
 #include "Chipset.hpp"
 #include "CPU.hpp"
+#include "U8Jit.hpp"
 #include "MMU.hpp"
 #include "T4xCore.hpp"
 #include "ePSCpu.h"
@@ -21,6 +22,10 @@ class U8CpuCore final : public ICpuCore {
 	Chipset& chip;
 public:
 	explicit U8CpuCore(Chipset& chip) : chip(chip) {}
+	bool SupportsJit() const override { return U8Jit::Supported(); }
+	void SetJitEnabled(bool enabled) override {
+		chip.cpu.SetInterpreter(enabled ? CPU::Interpreter::Jit : CPU::Interpreter::Reference);
+	}
 	void SetupInternals() override { chip.SetupU8Internals(); }
 	void Shutdown() override { chip.DestructClockGenerator(); chip.DestructInterruptSFR(); }
 	void Reset() override { chip.ResetU8(); }
@@ -51,6 +56,8 @@ protected:
 	std::unique_ptr<Core> core;
 public:
 	StandaloneCpuCore(Chipset& chip, Core* core) : chip(chip), core(core) {}
+	bool SupportsJit() const override { return StandaloneJit::Supported(); }
+	void SetJitEnabled(bool enabled) override { core->SetJitEnabled(enabled); }
 	void Shutdown() override {}
 	bool ResetBeforeStartup() const override { return true; }
 	ICpuDebug& Debug() override { return *this; }
