@@ -479,6 +479,7 @@
     <ClCompile Include="src\Gui\Editors.cpp" />
     <ClCompile Include="src\Gui\Hooks.cpp" />
     <ClCompile Include="src\Gui\imgui\imgui_demo.cpp" />
+    <ClCompile Include="src\Ext\AbsLoader.cpp" />
     <ClCompile Include="src\Gui\Localization.cpp" />
     <ClCompile Include="src\Gui\Theme.cpp" />
     <ClCompile Include="src\Gui\BitmapViewer.cpp" />
@@ -585,6 +586,7 @@
     <ClInclude Include="src\Chipset\MMURegion.hpp" />
     <ClInclude Include="src\Config.hpp" />
     <ClInclude Include="src\Containers\ConcurrentObject.h" />
+    <ClInclude Include="src\Ext\AbsLoader.h" />
     <ClInclude Include="src\Ext\LabelFile.h" />
     <ClInclude Include="src\Ext\Crypto.hpp" />
     <ClInclude Include="src\Ext\RomPackage.h" />

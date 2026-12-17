@@ -221,7 +221,8 @@ void SetDebugbreak(void) {
 void CodeViewer::PrepareDisasm() {
 	disasm_requested = true;
 	is_loaded.store(false, std::memory_order_release);
-	auto build_disasm = [this]() {
+	auto labels_snapshot = g_labels;
+	auto build_disasm = [this, labels_snapshot = std::move(labels_snapshot)]() {
 		std::vector<CodeElem> new_codes;
 		if (auto* core = m_emu->chipset.t4x) {
 			for (size_t i = 0; i < m_emu->chipset.rom_data.size() / 2; ++i) {
@@ -243,7 +244,7 @@ void CodeViewer::PrepareDisasm() {
 				{0x0000u, "reset"}, {0x0002u, "paint"}, {0x0004u, "reserved_04"},
 				{0x0006u, "reserved_06"}, {0x0008u, "tmrxi"}, {0x000au, "reserved_0a"},
 				{0x0010u, "test"}};
-			for (const auto& label : g_labels) {
+			for (const auto& label : labels_snapshot) {
 				if (label.address < rom_word_count)
 					labels[label.address] = label.name;
 			}
@@ -367,28 +368,35 @@ void CodeViewer::PrepareDisasm() {
 				quick_find.emplace(ce.offset);
 			}
 			std::map<int, std::string> labels;
+			for (const auto& sym : labels_snapshot) {
+				const int addr = static_cast<int>(sym.address);
+				if (quick_find.find(addr) != quick_find.end()) {
+					labels.emplace(addr, sym.name);
+				}
+			}
 			for (auto& lb : p_labels) {
-				CodeElem ce{};
 				auto iter = quick_find.find(lb.first);
 				if (iter == quick_find.end()) // 如果找不到指令那就是错误解码数据了
 					continue;
-				ce.is_label = true;
 				if (lb.second) {
-					auto symb = lookup_symbol(lb.first, g_labels);
-					strncpy(ce.srcbuf, symb.c_str(), sizeof(ce.srcbuf) - 1);
-					ce.srcbuf[sizeof(ce.srcbuf) - 1] = '\0';
-					ce.offset = 0;
-					labels[lb.first] = std::move(symb);
+					if (labels.find(lb.first) == labels.end()) {
+						labels[lb.first] = lookup_symbol(lb.first, labels_snapshot);
+					}
 					last_label = lb.first;
 				}
 				else {
-					if (last_label.has_value()) {
-						char buf[20]{};
-						auto symb = std::string(".l_") + SDL_itoa(lb.first - *last_label, buf, 16);
-						strncpy(ce.srcbuf, symb.c_str(), sizeof(ce.srcbuf) - 1);
-						ce.srcbuf[sizeof(ce.srcbuf) - 1] = '\0';
-						ce.offset = 0;
-						labels[lb.first] = std::move(symb);
+					if (labels.find(lb.first) == labels.end()) {
+						std::optional<int> base_label = last_label;
+						auto prev = labels.lower_bound(lb.first);
+						if (prev != labels.begin()) {
+							--prev;
+							if (!base_label.has_value() || prev->first > *base_label)
+								base_label = prev->first;
+						}
+						if (base_label.has_value()) {
+							char buf[20]{};
+							labels[lb.first] = std::string(".l_") + SDL_itoa(lb.first - *base_label, buf, 16);
+						}
 					}
 				}
 			}
@@ -411,9 +419,10 @@ void CodeViewer::PrepareDisasm() {
 				if (ce.xref_operand) {
 					size_t start = 8 + 13;
 					if (start < sizeof(ce.srcbuf)) {
-						auto& lab = labels[ce.xref_operand];
-						strncpy(&ce.srcbuf[start], lab.c_str(), sizeof(ce.srcbuf) - start - 1);
-						ce.srcbuf[sizeof(ce.srcbuf) - 1] = '\0';
+						if (auto lab_it = labels.find(ce.xref_operand); lab_it != labels.end() && !lab_it->second.empty()) {
+							strncpy(&ce.srcbuf[start], lab_it->second.c_str(), sizeof(ce.srcbuf) - start - 1);
+							ce.srcbuf[sizeof(ce.srcbuf) - 1] = '\0';
+						}
 					}
 				}
 				finals.push_back(ce);

@@ -124,6 +124,7 @@ HwController.ScreenBufferSelect=Buffer Selection
 HwController.CPS=Cycles Per Second (CPS)
 HwController.Interrupt=Trigger Interrupt
 HwController.HotReload=Hot Reload
+HwController.LoadRom=Load ROM image…
 
 MemBP.BPType=Breakpoint Type:
 MemBP.Delete=Remove

@@ -41,6 +41,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <sstream>
 #include <type_traits>
@@ -241,6 +242,8 @@ namespace casioemu {
 	}
 
 	bool Chipset::ReloadRom(std::string& error) {
+		const std::lock_guard execution_lock(emulator.access_mx);
+		if (rom_file_override) return ReloadRomFromFile(*rom_file_override, error);
 		std::vector<unsigned char> data;
 		try {
 			data = emulator.ReadModelResource(emulator.ModelDefinition.rom_path);
@@ -249,13 +252,44 @@ namespace casioemu {
 			error = "Failed to open ROM file";
 			return false;
 		}
+		return ReloadRomFromBytes(std::move(data), error, emulator.ModelDefinition.rom_path);
+	}
 
-		if (!core->ReloadRom(std::move(data), error)) return false;
+	bool Chipset::ReloadRomFromBytes(std::vector<uint8_t> raw, std::string& error, std::string_view source_hint) {
+		const std::lock_guard execution_lock(emulator.access_mx);
+		if (cpu_executing) {
+			error = "ROM reload requires a quiescent emulator";
+			return false;
+		}
+		auto image = DecodeRomImage(std::move(raw), emulator.hardware_id,
+			emulator.ModelDefinition.real_hardware, source_hint, error);
+		if (!image) return false;
+		if (image->format != AbsFormat::Raw && image->rom.size() > rom_data.size()) {
+			error = "Program image exceeds the model ROM mapping";
+			return false;
+		}
+		if (!core->ReloadRom(std::move(image->rom), error)) return false;
+		PublishRomMetadata(*image);
 
 		InvalidateCode();
 		Reset();
 		if (on_rom_changed) on_rom_changed();
 		error.clear();
+		return true;
+	}
+
+	bool Chipset::ReloadRomFromFile(const std::filesystem::path& path, std::string& error) {
+		std::ifstream stream(path, std::ios::binary);
+		if (!stream) {
+			error = "Failed to open ROM file: " + path.string();
+			return false;
+		}
+		std::vector<uint8_t> raw{std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{}};
+		const auto selected = path;
+		const std::lock_guard execution_lock(emulator.access_mx);
+		if (!ReloadRomFromBytes(std::move(raw), error, selected.string()))
+			return false;
+		rom_file_override = selected;
 		return true;
 	}
 
@@ -758,13 +792,29 @@ namespace casioemu {
 		}
 	}
 
+	void Chipset::PublishRomMetadata(RomImage& image) {
+		rom_format = image.format;
+		rom_target_name = std::move(image.target_name);
+		rom_source = std::move(image.source);
+		rom_entry = image.has_entry ? std::optional<uint32_t>{image.entry_address} : std::nullopt;
+		abs_symbols = std::move(image.symbols);
+	}
+
 	void Chipset::SetupInternals() {
+		std::vector<uint8_t> raw;
 		try {
-			rom_data = emulator.ReadModelResource(emulator.ModelDefinition.rom_path);
+			raw = emulator.ReadModelResource(emulator.ModelDefinition.rom_path);
 		}
 		catch (const std::exception& error) {
 			PANIC("Failed to read ROM: %s\n", error.what());
 		}
+		std::string error;
+		auto image = DecodeRomImage(std::move(raw), emulator.hardware_id,
+			emulator.ModelDefinition.real_hardware, emulator.ModelDefinition.rom_path, error);
+		if (!image)
+			PANIC("Failed to decode ROM '%s': %s\n", emulator.ModelDefinition.rom_path.c_str(), error.c_str());
+		rom_data = std::move(image->rom);
+		PublishRomMetadata(*image);
 		core->SetupInternals();
 	}
 

@@ -43,7 +43,12 @@ public:
 	bool TransactionalState() const override { return chip.emulator.hardware_id == HW_TI_MATH_PRINT; }
 	bool ResetBeforeStartup() const override { return false; }
 	bool ReloadRom(std::vector<uint8_t> data, std::string&) override {
-		std::copy_n(data.begin(), std::min(data.size(), chip.rom_data.size()), chip.rom_data.begin());
+		// ROMWindow direct pages point directly into chip.rom_data.data();
+		// update in place without reallocating chip.rom_data.
+		const size_t n = std::min(data.size(), chip.rom_data.size());
+		std::copy_n(data.begin(), n, chip.rom_data.begin());
+		if (n < chip.rom_data.size())
+			std::fill(chip.rom_data.begin() + static_cast<std::ptrdiff_t>(n), chip.rom_data.end(), 0);
 		return true;
 	}
 	ICpuDebug& Debug() override { return chip.cpu.Debug(); }

@@ -5,11 +5,13 @@
 #include "imgui/imgui.h"
 #include "Chipset.hpp"
 #include "CodeViewer.hpp"
+#include "Ext/SysDialog.h"
 #include "Localization.h"
 #include "ModelInfo.h"
 #include <algorithm>
 #include <cstdint>
 #include <cmath>
+#include <filesystem>
 float screen_fading_blending_coefficient = 0;
 float screen_flashing_brightness_coeff = 1.5f;
 bool screen_residual_enabled = true;
@@ -182,5 +184,32 @@ void HwController::RenderCore() {
 				"HwController.HotReload"_lc, error.c_str(), window);
 		}
 		m_emu->SetPaused(was_paused);
+	}
+#ifndef CASIOEMU_CORE_WEB
+	if (!casioemu::IsEpsFamily(m_emu->hardware_id) && m_emu->hardware_id != casioemu::HW_TI_MULTI_VIEW) {
+		ImGui::SameLine();
+		if (ImGui::Button("HwController.LoadRom"_lc)) {
+			SystemDialogs::OpenFileDialog([](std::filesystem::path path) {
+				if (path.empty() || !m_emu)
+					return;
+				const bool was_paused = m_emu->GetPaused();
+				m_emu->SetPaused(true);
+				auto lg = std::lock_guard(m_emu->access_mx);
+				std::string error;
+				if (!m_emu->chipset.ReloadRomFromFile(path, error)) {
+					SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+						"HwController.LoadRom"_lc, error.c_str(), window);
+				}
+				m_emu->SetPaused(was_paused);
+			});
+		}
+	}
+#endif
+	if (m_emu->chipset.rom_format != casioemu::AbsFormat::Unknown) {
+		ImGui::TextDisabled("ABS: %s (%s / %s, %zu symbols)",
+			std::filesystem::path(m_emu->chipset.rom_source).filename().string().c_str(),
+			casioemu::AbsFormatName(m_emu->chipset.rom_format),
+			m_emu->chipset.rom_target_name.c_str(),
+			m_emu->chipset.abs_symbols.size());
 	}
 }

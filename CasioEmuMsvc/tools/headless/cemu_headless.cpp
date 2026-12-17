@@ -63,6 +63,7 @@ int CheckU8Interpreter(const std::string& model_directory);
 int CheckU8Debug(const std::string& model_directory);
 int CheckMmuLayout(const std::vector<std::string>& model_directories);
 int CheckU8Jit(const std::vector<std::string>& args);
+int CheckAbsSupport(const std::vector<std::string>& args);
 
 namespace {
 	using casioemu::Emulator;
@@ -105,6 +106,7 @@ namespace {
 		uint64_t state_every = 10;
 		uint64_t detail_from = 0, detail_to = 0;
 		std::string screen_path;
+		std::string rom_override;
 		std::optional<casioemu::CPU::Interpreter> interpreter;
 		std::optional<casioemu::Chipset::Scheduler> scheduler;
 		bool full_state = false;
@@ -138,6 +140,7 @@ namespace {
 			else if (a == "--checkpoint") o.checkpoint = ParseU64(next());
 			else if (a == "--state-every") o.state_every = ParseU64(next());
 			else if (a == "--screen") o.screen_path = next();
+			else if (a == "--rom") o.rom_override = next();
 			else if (a == "--full-state") o.full_state = true;
 			else if (a == "--scheduler") {
 				const auto scheduler = next();
@@ -216,6 +219,8 @@ namespace {
 	class Session {
 	public:
 		Session(const std::string& dir, const Options& o) : opts(o), model(LoadModel(dir)) {
+			if (!opts.rom_override.empty())
+				model.rom_path = opts.rom_override;
 			if (casioemu::IsEpsFamily(model.hardware_id) || model.hardware_id == casioemu::HW_TI_MULTI_VIEW)
 				Fail("only nX-U8/U16 models are supported");
 			// Power-on RAM contents come from util::Random, and the CPU's
@@ -933,7 +938,8 @@ namespace {
 			"  cemu_headless schedule-unit <u8-model-dir>\n"
 			"  cemu_headless engine-check <u8-model-dir> [run options]   (predecoded vs --engine, default jit; --checkpoint in ticks)\n"
 			"  cemu_headless jit-check <u8-model-dir> [--group alu|shift|mem|branch|all] [--iterations N] [--seed S] [--length N] [--quiet]\n"
-			"  run options also accept --engine reference|predecoded|jit, --scheduler tick|events; trace accepts --full-state\n");
+			"  cemu_headless abs-check <u8-model-dir> [--omf <file.abs>] [--omf-nodbg <file.abs>] [--srec <file.srec>] [--elf <file.abs>]\n"
+			"  run options also accept --rom <path.bin|.abs|.elf|.hex>, --engine reference|predecoded|jit, --scheduler tick|events; trace accepts --full-state\n");
 	}
 } // namespace
 
@@ -953,6 +959,7 @@ int main(int argc, char** argv) {
 		if (cmd == "cpu-jit-debug-check" && argc == 3) return CheckJitDebuggerIntegration(argv[2]);
 		if (cmd == "cpu-jit-integration" && argc == 3) return CheckStandaloneIntegration(argv[2]);
 		if (cmd == "cpu-jit-check") return CheckStandaloneJit(std::vector<std::string>(argv + 2, argv + argc));
+		if (cmd == "abs-check") return CheckAbsSupport(std::vector<std::string>(argv + 2, argv + argc));
 		if (cmd == "core-check" && argc == 4) return CheckCpuCoreAdapters(argv[2], argv[3]);
 		if (cmd == "unpack" && argc == 4) return CmdUnpack(argv[2], argv[3]);
 		if (cmd == "info" && argc == 3) return CmdInfo(argv[2]);

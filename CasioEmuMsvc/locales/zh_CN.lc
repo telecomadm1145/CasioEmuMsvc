@@ -123,6 +123,7 @@ HwController.ScreenBufferSelect=屏幕缓冲区选择
 HwController.CPS=每秒循环数 (CPS)
 HwController.Interrupt=触发中断
 HwController.HotReload=热重载
+HwController.LoadRom=载入 ROM 镜像…
 
 MemBP.BPType=选择断点类型：
 MemBP.Delete=删除

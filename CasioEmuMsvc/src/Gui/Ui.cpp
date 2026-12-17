@@ -58,6 +58,22 @@ SDL_Renderer* renderer = 0;
 
 std::vector<Label> g_labels;
 
+static void RefreshDebuggerLabels() {
+	g_labels.clear();
+	if (!m_emu)
+		return;
+	if (m_emu->chipset.rom_format != casioemu::AbsFormat::Unknown && !m_emu->chipset.abs_symbols.empty()) {
+		g_labels = casioemu::BuildCodeLabelsFromAbs(m_emu->chipset.abs_symbols);
+		return;
+	}
+	std::filesystem::path label_file = m_emu->GetModelFilePath("labels.txt");
+	if (!label_file.empty() && std::filesystem::exists(label_file))
+		g_labels = parseFile(label_file.string());
+	else if (!m_emu->IsMemoryModel() && m_emu->chipset.rom_format == casioemu::AbsFormat::Unknown)
+		std::cout << "[Warning] " << label_file.string() << " doesn't exist. You can consider create one for better debugging experiences. Format: address(0x1234),func name(can be quoted)\n";
+}
+
+
 CodeViewer* code_viewer = 0;
 Injector* injector = 0;
 int top_bar_size = 0;
@@ -312,11 +328,7 @@ static CodeViewer* CreateDebuggerGuiWindows() {
 		std::this_thread::sleep_for(std::chrono::microseconds(1));
 	const bool multiview = m_emu->chipset.t4x != nullptr;
 	const bool nx_tools = !casioemu::IsEpsFamily(m_emu->hardware_id) && !multiview;
-	std::filesystem::path label_file = m_emu->GetModelFilePath("labels.txt");
-	if (!label_file.empty() && std::filesystem::exists(label_file))
-		g_labels = parseFile(label_file.string());
-	else if (!m_emu->IsMemoryModel())
-		std::cout << "[Warning] " << label_file.string() << " doesn't exist. You can consider create one for better debugging experiences. Format: address(0x1234),func name(can be quoted)\n";
+	RefreshDebuggerLabels();
 
 	if (m_emu->hardware_id == casioemu::HW_FX_5800P) {
 		windows.push_back(CreateFx5800FileSystem());
@@ -332,7 +344,7 @@ static CodeViewer* CreateDebuggerGuiWindows() {
 	windows.push_back(watch_window);
 	windows.push_back(CreateCallAnalysisWindow());
 	windows.push_back(code_viewer = new CodeViewer());
-	m_emu->chipset.on_rom_changed = [] { if (code_viewer) code_viewer->PrepareDisasm(); };
+	m_emu->chipset.on_rom_changed = [] { RefreshDebuggerLabels(); if (code_viewer) code_viewer->PrepareDisasm(); };
 	if (nx_tools)
 		windows.push_back(injector = new Injector());
 	membp = new Breakpoints();

@@ -1,6 +1,7 @@
 #pragma once
 #include "Config.hpp"
 
+#include "Ext/AbsLoader.h"
 #include "InterruptSource.hpp"
 #include "ICpuCore.hpp"
 #include "MMURegion.hpp"
@@ -9,6 +10,7 @@
 #include "Peripheral/IOPorts.hpp"
 #include <SDL.h>
 #include <condition_variable>
+#include <filesystem>
 #include <forward_list>
 #include <functional>
 #include <iosfwd>
@@ -141,6 +143,12 @@ namespace casioemu {
 
 		std::vector<unsigned char> rom_data;
 		std::vector<unsigned char> flash_data;
+		AbsFormat rom_format = AbsFormat::Unknown;
+		std::string rom_target_name, rom_source;
+		std::optional<uint32_t> rom_entry;
+		std::optional<std::filesystem::path> rom_file_override;
+		void PublishRomMetadata(RomImage& image);
+		std::vector<AbsSymbol> abs_symbols;
 
 		bool remap = false;
 
@@ -302,6 +310,8 @@ namespace casioemu {
 		void LoadStateAll(std::istream& is);
 		void PersistEpsRam();
 		bool ReloadRom(std::string& error);
+		bool ReloadRomFromBytes(std::vector<uint8_t> raw, std::string& error, std::string_view source_hint = {});
+		bool ReloadRomFromFile(const std::filesystem::path& path, std::string& error);
 		bool WriteTiCode(size_t address, std::span<const uint8_t> bytes);
 		std::function<void()> on_rom_changed;
 

@@ -205,6 +205,8 @@ namespace casioemu {
 		model_path = argv_map["model"];
 
 		LoadModelDefition();
+		if (auto it = argv_map.find("rom"); !model_resources && it != argv_map.end() && !it->second.empty())
+			ModelDefinition.rom_path = it->second;
 
 		int hardware_id = ModelDefinition.hardware_id;
 		if (hardware_id < HW_MIN || hardware_id > HW_MAX)
