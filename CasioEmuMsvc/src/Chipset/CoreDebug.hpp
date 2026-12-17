@@ -3,6 +3,18 @@
 
 namespace casioemu {
 
+// Owners acquire their execution lock before entering. A synchronous debug
+// observer may inspect/patch state, but must not recursively run guest code.
+struct CpuExecutionScope {
+	explicit CpuExecutionScope(bool& executing) : busy(executing) { busy = true; }
+	~CpuExecutionScope() { busy = false; }
+	CpuExecutionScope(const CpuExecutionScope&) = delete;
+	CpuExecutionScope& operator=(const CpuExecutionScope&) = delete;
+private:
+	bool& busy;
+};
+
+
 enum class DebugStopReason : uint8_t {
 	None, Step, StepOver, StepOut, RunToAddress,
 	ExecutionBreakpoint, MemoryBreakpoint, Hook, Break

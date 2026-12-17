@@ -26,6 +26,7 @@
 namespace casioemu {
 	class Emulator;
 	struct U8JitStats;
+	class U8Jit;
 
 	// Passed to every compiled block. Generated code reads and writes fields
 	// by offset; keep it standard-layout.
@@ -39,6 +40,10 @@ namespace casioemu {
 		uint8_t pending = 0;        // a (dormant) interrupt is pending: PSW writes return
 		std::exception_ptr error;   // exception caught in a helper, rethrown by Run
 		U8JitStats* stats = nullptr;
+		const U8Jit* owner = nullptr; // check debugger changes after a slow helper
+		uint64_t generation = 0;
+		uint8_t mapping = 0;
+		int interpreter = 0;
 	};
 
 	struct U8JitStats {
@@ -77,6 +82,8 @@ namespace casioemu {
 		Fn Compile(uint16_t csr, uint16_t pc, const void*& body);
 		Emulator& emulator;
 		U8JitStats stats;
+		uint64_t generation = 0;
+		uint8_t mapping = 0;
 		std::unique_ptr<Impl> impl;
 	};
 } // namespace casioemu

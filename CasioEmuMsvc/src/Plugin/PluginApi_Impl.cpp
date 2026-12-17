@@ -169,25 +169,7 @@ class PluginApi_Impl : public PluginApi {
 			return me_mmu->ReadCode(addr);
 		}
 		void WriteCode(size_t addr, uint8_t dat) override {
-			if (m_emu->chipset.t4x) {
-				m_emu->chipset.WriteTiCode(addr, {&dat, 1});
-				return;
-			}
-			if (auto* eps = m_emu->chipset.epscpu) {
-				const uint32_t word_address = static_cast<uint32_t>(addr >> 1);
-				uint16_t word = eps->ReadCodeWord(word_address);
-				/* Match IDebugger_Impl::WriteCode: even byte is the low half,
-				 * odd byte is the high half. */
-				word = (addr & 1)
-					? static_cast<uint16_t>((word & 0x00ffu) | (static_cast<uint16_t>(dat) << 8))
-					: static_cast<uint16_t>((word & 0xff00u) | dat);
-				if (!eps->WriteCodeWord(word_address, word))
-					return;
-				eps->WriteRomImageWord(m_emu->chipset.rom_data, word_address, word);
-				return;
-			}
-			m_emu->chipset.rom_data[addr] = dat;
-			m_emu->chipset.InvalidateCode();
+			m_emu->chipset.WriteCodeBytes(addr, {&dat, 1});
 		}
 	} mmu_impl;
 	class ICPU_Impl : public ICPU {
@@ -272,7 +254,7 @@ class PluginApi_Impl : public PluginApi {
 			return RunStatus(m_emu->chipset.run_mode);
 		}
 		void* GetRom() override {
-			return m_emu->chipset.rom_data.data();
+			return m_emu->chipset.ExposeLegacyRom();
 		}
 		size_t GetRomSize() override {
 			return m_emu->chipset.rom_data.size();
@@ -481,35 +463,7 @@ class PluginApi_Impl : public PluginApi {
 		}
 
 		void WriteCode(uint32_t address, const std::vector<uint8_t>& data) override {
-			auto lock = std::lock_guard(m_emu->access_mx);
-			if (m_emu->chipset.t4x) {
-				m_emu->chipset.WriteTiCode(address, data);
-				return;
-			}
-			if (auto* eps = m_emu->chipset.epscpu) {
-				for (size_t i = 0; i < data.size(); ++i) {
-					const uint64_t byte_address = static_cast<uint64_t>(address) + i;
-					if (byte_address > std::numeric_limits<uint32_t>::max())
-						break;
-					const uint32_t word_address = static_cast<uint32_t>(byte_address >> 1);
-					uint16_t word = eps->ReadCodeWord(word_address);
-					if ((byte_address & 1u) == 0)
-						word = static_cast<uint16_t>((word & 0xff00u) | data[i]);
-					else
-						word = static_cast<uint16_t>((word & 0x00ffu) |
-							(static_cast<uint16_t>(data[i]) << 8));
-					if (!eps->WriteCodeWord(word_address, word))
-						break;
-					eps->WriteRomImageWord(m_emu->chipset.rom_data, word_address, word);
-				}
-				if (code_viewer)
-					code_viewer->PrepareDisasm();
-				return;
-			}
-			const auto romSize = m_emu->chipset.rom_data.size();
-			for (size_t i = 0; i < data.size() && address + i < romSize; ++i)
-				m_emu->chipset.rom_data[address + i] = data[i];
-			m_emu->chipset.InvalidateCode();
+			m_emu->chipset.WriteCodeBytes(address, data);
 		}
 
 		std::vector<DebugDisassemblyLine> GetDisassembly(uint32_t address, size_t count) override {
@@ -917,15 +871,20 @@ class PluginApi_Impl : public PluginApi {
 
 		// 注册指令执行 hook，传入的 handler 只需要处理 InstructionEventArgs
 		void SetupOnInstructionHook(std::function<void(InstructionEventArgs&)> handler) override {
+			const std::lock_guard lock(m_emu->access_mx);
 			SetupHook(on_instruction,
 				[handler](casioemu::CPU& /*cpu*/, InstructionEventArgs& args) {
 					handler(args);
 				});
 			SetupHook(on_eps_instruction, [handler](InstructionEventArgs& args) { handler(args); });
+			SetupHook(on_core_instruction, [handler](casioemu::Chipset& chip, InstructionEventArgs& args) {
+				if (chip.t4x) handler(args);
+			});
 		}
 
 		// 注册函数调用 hook，传入的 handler 只需要处理 FunctionEventArgs
 		void SetupOnCallFunctionHook(std::function<void(const FunctionEventArgs&)> handler) override {
+			const std::lock_guard lock(m_emu->access_mx);
 			SetupHook(on_call_function,
 				[handler](casioemu::CPU& /*cpu*/, const FunctionEventArgs& args) {
 					handler(args);
@@ -937,6 +896,7 @@ class PluginApi_Impl : public PluginApi {
 
 		// 注册函数返回 hook，传入的 handler 只需要处理 FunctionEventArgs
 		void SetupOnFunctionReturnHook(std::function<void(const FunctionEventArgs&)> handler) override {
+			const std::lock_guard lock(m_emu->access_mx);
 			SetupHook(on_function_return,
 				[handler](casioemu::CPU& /*cpu*/, const FunctionEventArgs& args) {
 					handler(args);
@@ -948,24 +908,33 @@ class PluginApi_Impl : public PluginApi {
 
 		// 注册内存读取 hook，传入的 handler 只需要处理 MemoryEventArgs
 		void SetupOnMemoryReadHook(std::function<void(MemoryEventArgs&)> handler) override {
+			const std::lock_guard lock(m_emu->access_mx);
 			SetupHook(on_memory_read,
 				[handler](casioemu::MMU& /*mmu*/, MemoryEventArgs& args) {
 					handler(args);
 				});
 			SetupHook(on_eps_memory_read, [handler](MemoryEventArgs& args) { handler(args); });
+			SetupHook(on_core_memory_read, [handler](casioemu::Chipset& chip, MemoryEventArgs& args) {
+				if (chip.t4x) handler(args);
+			});
 		}
 
 		// 注册内存写入 hook，传入的 handler 只需要处理 MemoryEventArgs
 		void SetupOnMemoryWriteHook(std::function<void(MemoryEventArgs&)> handler) override {
+			const std::lock_guard lock(m_emu->access_mx);
 			SetupHook(on_memory_write,
 				[handler](casioemu::MMU& /*mmu*/, MemoryEventArgs& args) {
 					handler(args);
 				});
 			SetupHook(on_eps_memory_write, [handler](MemoryEventArgs& args) { handler(args); });
+			SetupHook(on_core_memory_write, [handler](casioemu::Chipset& chip, MemoryEventArgs& args) {
+				if (chip.t4x) handler(args);
+			});
 		}
 
 		// 注册中断断点 hook，传入的 handler 只需要处理 InterruptEventArgs
 		void SetupOnBrkHook(std::function<void(InterruptEventArgs&)> handler) override {
+			const std::lock_guard lock(m_emu->access_mx);
 			SetupHook(on_brk, [handler](casioemu::Chipset& /*chipset*/, InterruptEventArgs& args) {
 				handler(args);
 			});
@@ -973,16 +942,16 @@ class PluginApi_Impl : public PluginApi {
 
 		// 注册中断 hook，传入的 handler 只需要处理 InterruptEventArgs
 		void SetupOnInterruptHook(std::function<void(InterruptEventArgs&)> handler) override {
+			const std::lock_guard lock(m_emu->access_mx);
 			SetupHook(on_interrupt,
 				[handler](casioemu::Chipset& /*chipset*/, InterruptEventArgs& args) {
 					handler(args);
 				});
-			SetupHook(on_eps_interrupt,
-				[handler](casioemu::Chipset&, InterruptEventArgs& args) { handler(args); });
 		}
 
 		// 注册复位 hook，传入的 handler 无参数，但内部 hook 接收 Chipset 引用
 		void SetupOnResetHook(std::function<void()> handler) override {
+			const std::lock_guard lock(m_emu->access_mx);
 			SetupHook(on_reset,
 				[handler](casioemu::Chipset& /*chipset*/) {
 					handler();

@@ -4,9 +4,11 @@
 
 namespace casioemu {
 
-void T4xCore::SetDebugHooks(InstructionHook instruction, MemoryHook memory, InterruptHook interrupt) {
+void T4xCore::SetDebugHooks(InstructionHook instruction, MemoryHook memory, InterruptHook interrupt,
+	FunctionHook function) {
 	const std::lock_guard lock(mutex);
 	instruction_hook = std::move(instruction); memory_hook = std::move(memory); interrupt_hook = std::move(interrupt);
+	function_hook = std::move(function);
 }
 void T4xCore::MemoryAccess(uint32_t address, uint8_t value, bool write) {
 	for (auto& bp : memory_breakpoints) {
@@ -51,7 +53,15 @@ bool T4xCore::BeforeInstruction() {
 }
 void T4xCore::AfterInstruction() {
 	tracking_memory = false;
-	if (instruction_hook && instruction_hook(instruction_pc, state.pc, uint8_t(StackPointer())) && !debug_stop.stopped())
+	if (auto hook = function_hook; hook && !function_events.empty()) {
+		// Deliver a CALL/RET after its instruction, not after the whole batch.
+		// Copy the callback: it may unsubscribe while inspecting this frame.
+		auto events = std::move(function_events);
+		function_events.clear();
+		for (const auto& event : events)
+			if (hook(event) && !debug_stop.stopped()) Stop(DebugStopReason::Hook);
+	}
+	if (auto hook = instruction_hook; hook && hook(instruction_pc, state.pc, uint8_t(RawStackPointer())) && !debug_stop.stopped())
 		Stop(DebugStopReason::Hook);
 	if (debug_stop.stopped()) {
 		// Watchpoints stop at the completed instruction, including its side effects.
@@ -63,7 +73,7 @@ void T4xCore::AfterInstruction() {
 	if (run_mode == DebugStopReason::Step ||
 		(run_mode == DebugStopReason::RunToAddress && state.pc == run_target) ||
 		((run_mode == DebugStopReason::StepOver || run_mode == DebugStopReason::StepOut) &&
-			state.pc == run_target && StackPointer() == run_sp)) Stop(run_mode);
+			state.pc == run_target && RawStackPointer() == run_sp)) Stop(run_mode);
 }
 void T4xCore::RequestContinue(bool honor) {
 	const std::lock_guard lock(mutex);
@@ -81,7 +91,7 @@ void T4xCore::RequestStepOver() {
 	unsigned op = rom[state.pc] >> 10;
 	PrepareDebugRun(op >= 36 && op < 44 ? DebugStopReason::StepOver : DebugStopReason::Step);
 	run_target = state.pc + 1;
-	run_sp = StackPointer();
+	run_sp = RawStackPointer();
 }
 bool T4xCore::RequestStepOut() {
 	const std::lock_guard lock(mutex);
@@ -190,7 +200,7 @@ std::vector<T4xCore::StackFrame> T4xCore::StackFrames() const {
 void T4xCore::RecordCall(uint16_t caller, uint16_t lr, bool interrupt) {
 	StackFrame frame{state.pc, lr, caller, uint8_t(RawStackPointer()), interrupt};
 	stack.push_back(frame);
-	if (!interrupt && function_events_enabled) function_events.push_back({frame, true,
+	if (!interrupt && (function_events_enabled || function_hook)) function_events.push_back({frame, true,
 		uint32_t(state.reg[0]) | uint32_t(state.reg[1]) << 8 | uint32_t(state.reg[2]) << 16 |
 		uint32_t(state.reg[3]) << 24, BacktraceLocked()});
 }
@@ -201,7 +211,7 @@ void T4xCore::RecordReturn() {
 	if (found == stack.rend()) { stack.clear(); return; }
 	const auto frame = *found;
 	stack.erase(found.base() - 1, stack.end());
-	if (!frame.interrupt && function_events_enabled) function_events.push_back({frame, false, 0, BacktraceLocked()});
+	if (!frame.interrupt && (function_events_enabled || function_hook)) function_events.push_back({frame, false, 0, BacktraceLocked()});
 }
 void T4xCore::EnableFunctionEvents(bool enabled) {
 	const std::lock_guard lock(mutex); function_events_enabled = enabled;

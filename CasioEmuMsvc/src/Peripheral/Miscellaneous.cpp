@@ -31,7 +31,13 @@ namespace casioemu {
 			region_F004.Setup(
 				0xF004, 1, "Miscellaneous/DataSegAccess", this, [](MMURegion* region, size_t) { return (uint8_t)((Miscellaneous*)region->userdata)->emulator.chipset.SegmentAccess; }, [](MMURegion* region, size_t, uint8_t data) {
 				Miscellaneous* self = (Miscellaneous *)region->userdata;
-				self->emulator.chipset.SegmentAccess = data & 1; }, emulator);
+				auto& chip = self->emulator.chipset;
+				const bool access = (data & 1) != 0;
+				if (chip.SegmentAccess != access) {
+					chip.SegmentAccess = access;
+					chip.InvalidateCode();
+				}
+			}, emulator);
 		}
 	}
 

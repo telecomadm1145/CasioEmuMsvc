@@ -114,13 +114,15 @@ namespace casioemu {
 		}
 		epscpu->SetDebugHooks(
 			[this](uint32_t pc_before, uint32_t pc_after, uint8_t stack_pointer) {
+				const bool was_paused = emulator.GetPaused();
 				InstructionEventArgs args{pc_before, pc_after};
 				args.stack_pointer = stack_pointer;
 				RaiseEvent(on_eps_instruction, args);
 				RaiseEvent(on_core_instruction, *this, args);
-				return args.should_break;
+				return args.should_break || (!was_paused && emulator.GetPaused());
 			},
 			[this](uint32_t pc, uint32_t lr, bool call, uint32_t accumulator, const std::string& backtrace) {
+				const bool was_paused = emulator.GetPaused();
 				EpsFunctionEventArgs args{{pc, lr}, accumulator, backtrace};
 				RaiseCoreFunction(*this, args, call);
 				if (call) {
@@ -129,6 +131,7 @@ namespace casioemu {
 				else {
 					RaiseEvent(on_eps_function_return, args);
 				}
+				if (!was_paused && emulator.GetPaused()) epscpu->RequestBreak();
 			},
 			[this](uint32_t address, uint8_t& value, bool write) {
 				MemoryEventArgs args{address, false, value};
@@ -256,7 +259,49 @@ namespace casioemu {
 		return true;
 	}
 
+	void* Chipset::ExposeLegacyRom() {
+		const std::lock_guard execution_lock(emulator.access_mx);
+		if (!legacy_rom_exposed) {
+			legacy_rom_exposed = true;
+			InvalidateCode();
+		}
+		return rom_data.data();
+	}
+
+	bool Chipset::WriteCodeBytes(size_t address, std::span<const uint8_t> bytes) {
+		const std::lock_guard execution_lock(emulator.access_mx);
+		if (t4x) return WriteTiCode(address, bytes);
+		if (epscpu) {
+			bool written = false;
+			for (size_t i = 0; i < bytes.size(); ++i) {
+				if (address > UINT32_MAX || i > UINT32_MAX - address) break;
+				const size_t byte = address + i;
+				const auto word_address = static_cast<uint32_t>(byte >> 1);
+				const auto word = epscpu->ReadCodeWord(word_address);
+				const unsigned shift = unsigned(byte & 1u) * 8;
+				const auto value = static_cast<uint16_t>((word & ~(0xFFu << shift)) | (unsigned(bytes[i]) << shift));
+				if (!epscpu->WriteCodeWord(word_address, value)) break;
+				if (!epscpu->WriteRomImageWord(rom_data, word_address, value) &&
+					word_address >= 0x18000)
+					epscpu->WriteFlashImageWord(flash_data, word_address - 0x18000, value);
+				written = true;
+			}
+			if (written && on_rom_changed) on_rom_changed();
+			return written;
+		}
+		if (address >= rom_data.size() || bytes.empty()) return false;
+		auto dst = rom_data.begin() + static_cast<std::ptrdiff_t>(address);
+		auto data = bytes.first(std::min(bytes.size(), rom_data.size() - address));
+		if (!std::equal(data.begin(), data.end(), dst)) {
+			std::copy(data.begin(), data.end(), dst);
+			InvalidateCode();
+			if (on_rom_changed) on_rom_changed();
+		}
+		return true;
+	}
+
 	bool Chipset::WriteTiCode(size_t address, std::span<const uint8_t> bytes) {
+		const std::lock_guard execution_lock(emulator.access_mx);
 		if (!t4x || !emulator.GetPaused() || address >= rom_data.size()) return false;
 		const size_t count = std::min(bytes.size(), rom_data.size() - address);
 		if (!count) return false;
@@ -830,6 +875,7 @@ namespace casioemu {
 	void Chipset::Reset() { core->Reset(); }
 
 	void Chipset::ResetU8() {
+		InvalidateCode();
 		if (emulator.hardware_id == HW_TI_MATH_PRINT) {
 			std::fill_n(interrupts_active, INT_COUNT, false);
 			pending_interrupt_count = 0;
@@ -1186,10 +1232,17 @@ namespace casioemu {
 			peripheral->Frame();
 	}
 
-	void Chipset::Tick() { core->Tick(); }
+	void Chipset::Tick() {
+		const std::lock_guard execution_lock(emulator.access_mx);
+		if (cpu_executing) return;
+		CpuExecutionScope execute(cpu_executing);
+		core->Tick();
+	}
 
 	void Chipset::Run(uint64_t budget) {
 		const std::lock_guard execution_lock(emulator.access_mx);
+		if (cpu_executing) return;
+		CpuExecutionScope execute(cpu_executing);
 		core->Run(budget);
 	}
 
@@ -1268,6 +1321,8 @@ namespace casioemu {
 	}
 	bool Chipset::StepTiMultiView(unsigned instructions) {
 		const std::lock_guard execution_lock(emulator.access_mx);
+		if (cpu_executing) return false;
+		CpuExecutionScope execute(cpu_executing);
 		return core->Step(instructions);
 	}
 
@@ -1369,6 +1424,9 @@ namespace casioemu {
 	}
 
 	void Chipset::LoadU8State(std::istream& is) {
+		// Snapshot readers may restore flash and the code map independently.
+		// Defer reclaiming executable memory until no block is running.
+		InvalidateCode();
 		cpu.Debug().Reset();
 #ifdef DBG
 		cpu.stack.get()->clear();

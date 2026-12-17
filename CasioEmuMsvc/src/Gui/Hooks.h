@@ -68,9 +68,11 @@ extern std::function<void(MemoryEventArgs&)> on_eps_memory_read;
 extern std::function<void(MemoryEventArgs&)> on_eps_memory_write;
 extern std::function<void(casioemu::Chipset&, InterruptEventArgs&)> on_eps_interrupt;
 
-#define RaiseEvent(func, ...) \
-	if (func)                 \
-		func(__VA_ARGS__);
+#define RaiseEvent(func, ...)                              \
+	do {                                                    \
+		if (auto raised_event_callback = (func))             \
+			raised_event_callback(__VA_ARGS__);               \
+	} while (false)
 
 template <class... TArgs>
 inline void SetupHook(std::function<void(TArgs...)>& func, auto lambda) {

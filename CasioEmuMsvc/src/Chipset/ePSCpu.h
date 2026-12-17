@@ -169,6 +169,9 @@ namespace casioemu {
 
 		machine_state* state_;
 		mutable StateMutex state_mutex_;
+		bool executing_ = false;
+		bool execution_boundary_checked_ = false;
+		bool skip_current_breakpoint_ = false;
 		DebugRunMode debug_run_mode_{DebugRunMode::Continue};
 		uint32_t debug_target_pc_{};
 		uint8_t debug_target_stack_pointer_{};
@@ -218,6 +221,8 @@ namespace casioemu {
 
 		bool RunInstructionLocked(bool tick_timer, std::optional<uint32_t> timer1_cycles = std::nullopt);
 		bool ConsumeBreakRequestLocked();
+		bool AtExecutionBreakpointLocked(uint32_t pc);
+		void ResetDebugSessionLocked(bool reset_counters);
 		bool ShouldStopLocked(uint32_t pc_after, uint8_t stack_pointer_after,
 			Eps6800DebugStopReason& reason);
 		void RecordStopLocked(Eps6800DebugStopReason reason, uint32_t pc);

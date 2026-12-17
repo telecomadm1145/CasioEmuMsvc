@@ -21,7 +21,7 @@ namespace casioemu {
 	}
 	bool T4xCore::LoadRom(const std::vector<uint8_t>& bytes) {
 		const std::lock_guard lock(mutex);
-		if (bytes.empty() || bytes.size() > rom.size() * 2 || bytes.size() % 2)
+		if (executing || bytes.empty() || bytes.size() > rom.size() * 2 || bytes.size() % 2)
 			return false;
 		jit.Flush();
 		rom.fill(0);
@@ -32,6 +32,8 @@ namespace casioemu {
 	}
 	void T4xCore::Reset() {
 		const std::lock_guard lock(mutex);
+		if (executing) return;
+		jit.Flush();
 		ResetState();
 	}
 	void T4xCore::ResetState() {
@@ -116,6 +118,7 @@ namespace casioemu {
 		state.halted = false;
 		stack.clear();
 		PrepareDebugRun(DebugStopReason::None);
+		skip_execution_breakpoint = false;
 	}
 	uint8_t T4xCore::ReadDebugMemory(unsigned address) const {
 		if (address < 64)
@@ -313,7 +316,7 @@ namespace casioemu {
 		const bool enabled[6] = {bool(r[10] & 2), state.timer_enabled[0], state.timer_enabled[1], true, true, true};
 		for (unsigned i = 0; i < 6; ++i)
 			if ((state.pending & (1 << i)) && enabled[i]) {
-				if (interrupt_hook && interrupt_hook(uint8_t(i))) continue;
+				if (auto hook = interrupt_hook; hook && hook(uint8_t(i))) continue;
 				PushPc();
 				uint16_t lr = state.pc;
 				state.pc = rom[i + 1] & 4095;
@@ -324,6 +327,8 @@ namespace casioemu {
 	}
 	unsigned T4xCore::Step() {
 		const std::lock_guard lock(mutex);
+		if (executing) return 0;
+		CpuExecutionScope execute(executing);
 		PrepareDebugRun(DebugStopReason::Step);
 		BeforeInstruction();
 		unsigned cost;
@@ -736,10 +741,14 @@ namespace casioemu {
 	}
 	void T4xCore::RunBatch(unsigned count) {
 		const std::lock_guard lock(mutex);
+		if (executing) return;
+		CpuExecutionScope execute(executing);
 		AdvanceInstructionTime(RunInstructionsLocked(count));
 	}
 	void T4xCore::RunBatch(unsigned count, uint32_t elapsed_us) {
 		const std::lock_guard lock(mutex);
+		if (executing) return;
+		CpuExecutionScope execute(executing);
 		const unsigned executed = RunInstructionsLocked(count);
 		AdvanceTimeLocked(count ? uint32_t(uint64_t(elapsed_us) * executed / count) : elapsed_us);
 	}
@@ -819,6 +828,7 @@ namespace casioemu {
 	}
 	void T4xCore::LoadState(std::istream& in) {
 		const std::lock_guard lock(mutex);
+		if (executing) throw std::logic_error("LoadState requires an instruction boundary");
 		State next;
 		char magic[4];
 		in.read(magic, 4);
@@ -875,6 +885,7 @@ namespace casioemu {
 			next.timer_remaining[0] > 350000 || next.timer_remaining[1] > 6000 ||
 			next.input_remaining > 100000 || next.instruction_time_remainder >= InstructionsPerMillisecond)
 			throw std::runtime_error("Invalid T4x machine state");
+		jit.Flush();
 		state = next;
 		keys = std::move(queued);
 		stack = std::move(next_stack);

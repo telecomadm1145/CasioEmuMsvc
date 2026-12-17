@@ -9,6 +9,11 @@
 #include "ModelConfig.h"
 #include "Ext/Random.hpp"
 #include "Gui/Hooks.h"
+#include "Chipset/U8Jit.hpp"
+#define _NO_FUND_API
+#include "Plugin/PluginApi.h"
+#undef _NO_FUND_API
+extern PluginApi* g_pluginapi;
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -364,6 +369,227 @@ void CheckPortableRandom() {
 	std::cout << "SKIP portable random comparison (needs an MSVC build)\n";
 #endif
 }
+
+std::vector<uint8_t> EncodeWords(std::initializer_list<uint16_t> words) {
+	std::vector<uint8_t> bytes;
+	for (auto w : words) {
+		bytes.push_back(uint8_t(w));
+		bytes.push_back(uint8_t(w >> 8));
+	}
+	return bytes;
+}
+
+void SaveImage(const std::filesystem::path& path, const std::vector<uint8_t>& image) {
+	std::ofstream out(path, std::ios::binary);
+	out.write(reinterpret_cast<const char*>(image.data()), image.size());
+	Check(bool(out), "cannot write synthetic fixture");
+}
+
+struct BindPluginModel {
+	explicit BindPluginModel(Emulator& current) : previous(m_emu) { m_emu = &current; }
+	~BindPluginModel() { m_emu = previous; }
+	Emulator* previous;
+};
+
+void CheckWarmStandaloneDebugger(const std::filesystem::path& scratch, HardwareId hardware) {
+	const bool t4 = hardware == HW_TI_MULTI_VIEW;
+	const auto rom_name = "debug-" + std::to_string(hardware) + ".bin";
+	auto image = t4 ? EncodeWords({0x5011, 0x8093, 0x5022, 0xf000})
+		: EncodeWords({0x4e01, 0x2180, 0x4e02, 0xc000});
+	image.resize(0x20000, 0);
+	SaveImage(scratch / rom_name, image);
+	auto run = [&](bool enable) {
+		util::Random::seed(7);
+		Emulator emu(SyntheticModel(hardware, rom_name), false, true, scratch.string());
+		BindPluginModel binding(emu);
+		auto& chip = emu.chipset;
+		auto& dbg = chip.Core().Debug();
+		auto* transport = g_pluginapi->QueryInterface<IMMU>();
+		auto* protocol = g_pluginapi->QueryInterface<IDebugger>();
+		const auto stats = [&] { return t4 ? chip.t4x->JitStats() : chip.epscpu->JitStats(); };
+		const auto count = [&] { return t4 ? chip.t4x->Snapshot().instructions : chip.epscpu->DebugSnapshot().instruction_count; };
+		const auto set_pc = [&](uint32_t pc) {
+			if (t4) chip.t4x->SetPc(static_cast<uint16_t>(pc));
+			else chip.epscpu->SetPC(pc);
+		};
+		const unsigned observed = t4 ? 1 : 0x0a;
+		const unsigned watched = t4 ? 0x109 : hardware == HW_EPS9500 ? 0x100 : 0x80;
+		std::vector<std::string> states;
+		auto record = [&] { states.push_back(SaveMachine(emu)); states.push_back(std::to_string(count())); };
+		auto drive = [&] {
+			emu.SetPaused(false);
+			chip.Run(4000);
+		};
+		const auto stop = [&](DebugStopReason reason, uint32_t address, uint64_t instructions) {
+			const auto got = dbg.LastStop();
+			if (!emu.GetPaused() || got.reason != reason || dbg.ProgramCounter() != address ||
+				got.program_counter != address || got.instruction_count != instructions)
+				throw std::runtime_error("debug boundary hardware=" + std::to_string(hardware) +
+					" reason=" + std::to_string(int(got.reason)) + " pc=" + std::to_string(got.program_counter) +
+					" count=" + std::to_string(got.instruction_count) + " expected reason/pc/count=" +
+					std::to_string(int(reason)) + "/" + std::to_string(address) + "/" + std::to_string(instructions));
+			record();
+		};
+		emu.SetJitEnabled(enable);
+		chip.Run(8000);
+		auto warm = stats();
+		Check((warm.native_instructions > 0) == (enable && StandaloneJit::Supported()), "cold debugger fixture");
+		set_pc(0);
+		auto n = count();
+		Check(dbg.ConfigureExecutionBreakpoint({2}), "install breakpoint in hot sequence");
+		drive();
+		stop(DebugStopReason::ExecutionBreakpoint, 2, n + 2);
+		Check(dbg.RemoveExecutionBreakpoint(2), "remove execution breakpoint");
+		set_pc(0);
+		n = count();
+		Check(dbg.ConfigureExecutionBreakpoint({0}), "install entry breakpoint");
+		drive();
+		stop(DebugStopReason::ExecutionBreakpoint, 0, n);
+		Check(dbg.ConfigureExecutionBreakpoint({2}), "install second breakpoint");
+		Check(dbg.Continue(true), "continue from hot entry");
+		drive();
+		stop(DebugStopReason::ExecutionBreakpoint, 2, n + 2);
+		dbg.RemoveExecutionBreakpoint(0);
+		dbg.RemoveExecutionBreakpoint(2);
+		Check(dbg.AddMemoryBreakpoint({watched, true}), "add write watchpoint");
+		dbg.WriteData(watched, 0);
+		set_pc(0);
+		n = count();
+		Check(dbg.Continue(true), "continue to write watchpoint");
+		drive();
+		stop(DebugStopReason::MemoryBreakpoint, 2, n + 2);
+		const auto mem_stop = dbg.LastStop();
+		Check(mem_stop.memory_address == watched && mem_stop.memory_write && dbg.ReadData(watched) != 0,
+			"watchpoint lost completed write");
+		Check(dbg.RemoveMemoryBreakpoint(watched, true), "remove write watchpoint");
+
+		set_pc(0);
+		n = count();
+		unsigned callbacks = 0;
+		on_core_instruction = [&](Chipset& caller, InstructionEventArgs& args) {
+			Check(&caller == &chip && args.pc_before == 0 && args.pc_after == 1, "hook order");
+			++callbacks;
+			Check(dbg.ProgramCounter() == 1 && dbg.ReadData(observed) == 1, "observer cannot inspect completed op");
+			const auto before = count();
+			chip.Run(10000);
+			chip.Tick();
+			Check(count() == before, "guest ran recursively from an instruction hook");
+			emu.SetPaused(true);
+			protocol->WriteCode(2, t4 ? EncodeWords({0x8097}) : EncodeWords({0x4e07}));
+			Check(transport->ReadCode(2) == (t4 ? 0x8097 : 0x4e07), "plugin code write did not reach guest fetch");
+			on_core_instruction = {}; // Safe to detach from inside the call.
+			args.should_break = true;
+		};
+		try { drive(); } catch (...) { on_core_instruction = {}; throw; }
+		on_core_instruction = {};
+		Check(callbacks == 1, "hook failed to stop at the first boundary");
+		stop(DebugStopReason::Hook, 1, n + 1);
+		Check(dbg.Request(DebugCommand::StepInto), "request single step through edited code");
+		drive();
+		stop(DebugStopReason::Step, 2, n + 2);
+		Check(dbg.ReadData(t4 ? watched : observed) == 7, "single-step executed stale code");
+
+		const auto call = t4 ? EncodeWords({0x9004, 0x5012, 0xf001, 0, 0x501b, 0x0300})
+			: EncodeWords({0x0030, 4, 0x4e02, 0xc002, 0x4e0b, 0x2bfe});
+		protocol->WriteCode(0, call);
+		set_pc(0);
+		n = count();
+		Check(dbg.Request(DebugCommand::StepOver), "request step over");
+		drive();
+		const auto return_pc = t4 ? 1u : 2u;
+		stop(DebugStopReason::StepOver, return_pc, n + 3);
+		Check(dbg.ReadData(observed) == 11, "step-over did not execute callee exactly once");
+		set_pc(0);
+		n = count();
+		Check(dbg.Request(DebugCommand::StepInto), "step into call");
+		drive();
+		stop(DebugStopReason::Step, 4, n + 1);
+		Check(dbg.Request(DebugCommand::StepOut), "step out of call");
+		drive();
+		stop(DebugStopReason::StepOut, return_pc, n + 3);
+
+		// Restore a complete state without restoring host code or changing the
+		// independently edited ROM; the original image still reloads cleanly.
+		const auto saved = SaveMachine(emu);
+		RestoreMachine(emu, saved);
+		Check(SaveMachine(emu) == saved, "restored different machine state");
+		std::string error;
+		Check(chip.ReloadRom(error), "reload original test image");
+		Check(transport->ReadCode(0) == (t4 ? 0x5011 : 0x4e01), "reload kept patched bytes");
+		drive();
+		record();
+		emu.SetJitEnabled(false);
+		const auto off = stats();
+		drive();
+		record();
+		Check(stats().native_instructions == off.native_instructions, "disabled mode still ran native code");
+		emu.SetJitEnabled(enable);
+		drive();
+		record();
+		if (enable && StandaloneJit::Supported()) {
+			Check(stats().native_instructions > off.native_instructions, "failed to resume native mode");
+			Check(stats().flushes > warm.flushes, "reset or edit did not invalidate native cache");
+		}
+		return states;
+	};
+	Check(run(false) == run(true), "debug integration diverged from the interpreter");
+	std::cout << "PASS debugger and edits, hardware=" << hardware << "\n";
+}
+
+void CheckU8JitInvalidation(const std::filesystem::path& scratch) {
+	std::vector<uint8_t> image(0x60000, 0);
+	image[0] = 0x00; image[1] = 0x90;
+	image[2] = 0x00; image[3] = 0x01; // Reset PC $0100.
+	image[0x100] = 0x31; image[0x102] = 0xfe; image[0x103] = 0xce;
+	SaveImage(scratch / "cwii.bin", image);
+	util::Random::seed(7);
+	auto model = SyntheticModel(HW_CLASSWIZ_II, "cwii.bin");
+	model.csr_mask = 15; model.u16_mode = true;
+	Emulator emu(model, false, true, scratch.string());
+	BindPluginModel binding(emu);
+	auto& chip = emu.chipset;
+	auto* device = g_pluginapi->QueryInterface<IChipset>();
+	auto* debugger = g_pluginapi->QueryInterface<IDebugger>();
+	emu.SetJitEnabled(true);
+	chip.Run(40000);
+	Check(chip.cpu.reg_r[0].raw == 0x31, "U8 initial code");
+	const auto* engine = chip.Jit();
+	if (U8Jit::Supported()) Check(engine && engine->Stats().executed > 0, "U8 fixture never warmed");
+	auto generation = chip.CodeGeneration();
+	auto flushed = engine ? engine->Stats().flushes : 0;
+	debugger->WriteCode(0x100, {0x67, 0x00});
+	Check(chip.CodeGeneration() > generation, "ordinary debugger write failed to invalidate");
+	chip.Run(40000);
+	Check(chip.cpu.reg_r[0].raw == 0x67, "U8 patch reused stale native instruction");
+	if (engine) Check(engine->Stats().flushes > flushed, "U8 cache never noticed code generation");
+	auto* ptr = static_cast<uint8_t*>(device->GetRom());
+	Check(ptr && chip.HasLegacyRomView(), "legacy plugin did not mark mutable ROM view");
+	ptr[0x100] = 0x53;
+	const auto before = engine ? engine->Stats().executed : 0;
+	chip.Run(40000);
+	Check(chip.cpu.reg_r[0].raw == 0x53, "legacy view live code not seen");
+	if (engine) Check(engine->Stats().executed == before, "legacy mutable view kept stale native code");
+	std::cout << "PASS U8 hot code edit and deoptimization for legacy plugin ROM view\n";
+
+	// Original ClassWiz doesn't use the CWII event scheduler. Exercise its
+	// ROM-map transition through the very same block engine one op at a time.
+	if (!U8Jit::Supported()) return;
+	image[0xff00] = 0x79;
+	SaveImage(scratch / "cw.bin", image);
+	Emulator cw(SyntheticModel(HW_CLASSWIZ, "cw.bin"), false, true, scratch.string());
+	auto& w = cw.chipset;
+	w.cpu.Debug().SetStackTracking(false);
+	U8Jit translations(cw);
+	U8JitContext ctx;
+	w.cpu.reg_pc = uint16_t(0x100);
+	Check(translations.Run(ctx, 1) == 1 && w.cpu.reg_r[0].raw == 0x31, "ClassWiz baseline mapping");
+	w.remap = true;
+	w.cpu.reg_pc = uint16_t(0x100);
+	Check(translations.Run(ctx, 1) == 1 && w.cpu.reg_r[0].raw == 0x79 && translations.Stats().flushes,
+		"ClassWiz mapping transition reused the old block");
+	std::cout << "PASS U8 executable address remap\n";
+}
+
 } // namespace
 
 int CheckStandaloneIntegration(const std::string& directory) {
@@ -430,5 +656,15 @@ int CheckStandaloneModel(const std::string& directory, uint64_t frames) {
 				std::cout << "No native instructions executed: check host support and workload.\n";
 		}
 	}
+	return 0;
+}
+
+int CheckJitDebuggerIntegration(const std::string& directory) {
+	const auto scratch = std::filesystem::absolute(directory);
+	Check(std::filesystem::create_directories(scratch), "pass a new directory for synthetic debugger images");
+	for (auto hardware : {HW_EPS6800, HW_EPS6009, HW_EPS9500, HW_EPS6800_W192, HW_TI_MULTI_VIEW})
+		CheckWarmStandaloneDebugger(scratch, hardware);
+	CheckU8JitInvalidation(scratch);
+	std::cout << "PASS cpu-jit-debug-check: breakpoint, step, watch, callback, cache, plugin APIs\n";
 	return 0;
 }

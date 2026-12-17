@@ -188,7 +188,7 @@ namespace casioemu {
 		bool UserInput_level_Port0[3], UserInput_level_Port1[7]; // The voltage attached directly to the pins
 		bool UserInput_state_Port0[3], UserInput_state_Port1[7]; // Marks if there is user input
 
-		bool SegmentAccess;
+		bool SegmentAccess = false;
 
 		bool isMIBlocked;
 
@@ -283,7 +283,14 @@ namespace casioemu {
 		bool MaskableRaiseIsIdle(size_t source) const;
 		// Code bytes changed (ROM patch, flash programming, ROM reload). The JIT
 		// drops its blocks before it runs again. Safe to call from bus handlers.
-		void InvalidateCode() { code_invalidated = true; }
+		void InvalidateCode() { ++code_generation; }
+		uint64_t CodeGeneration() const { return code_generation; }
+		uint8_t CodeMappingBits() const { return uint8_t(remap) | (uint8_t(SegmentAccess) << 1); }
+		// Kept for old native plugins, which may retain the pointer and edit it
+		// without issuing WriteCode(). Deopt this U8 instance for its lifetime.
+		void* ExposeLegacyRom();
+		bool HasLegacyRomView() const { return legacy_rom_exposed; }
+		bool WriteCodeBytes(size_t address, std::span<const uint8_t> bytes);
 		// The JIT, once CPU::Interpreter::Jit has run a batch; null otherwise.
 		U8Jit* Jit() { return jit.get(); }
 		const ScheduleStats& GetScheduleStats() const { return schedule_stats; }
@@ -319,7 +326,9 @@ namespace casioemu {
 			bool dirty = false;
 		} cpu_batch;
 		std::unique_ptr<U8Jit> jit;
-		bool code_invalidated = false;
+		uint64_t code_generation = 0;
+		bool legacy_rom_exposed = false;
+		bool cpu_executing = false;
 		bool observed_batches = false;
 		bool CanBatchCpu() const;
 		// False while a reset, break or emulator interrupt is pending: CPU

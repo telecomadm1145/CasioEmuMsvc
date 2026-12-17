@@ -24,7 +24,11 @@ public:
 	explicit U8CpuCore(Chipset& chip) : chip(chip) {}
 	bool SupportsJit() const override { return U8Jit::Supported(); }
 	void SetJitEnabled(bool enabled) override {
-		chip.cpu.SetInterpreter(enabled ? CPU::Interpreter::Jit : CPU::Interpreter::Reference);
+		const auto next = enabled ? CPU::Interpreter::Jit : CPU::Interpreter::Reference;
+		if (chip.cpu.GetInterpreter() != next) {
+			chip.InvalidateCode();
+			chip.cpu.SetInterpreter(next);
+		}
 	}
 	void SetupInternals() override { chip.SetupU8Internals(); }
 	void Shutdown() override { chip.DestructClockGenerator(); chip.DestructInterruptSFR(); }
@@ -169,12 +173,15 @@ public:
 	}
 	bool Step(unsigned instructions) override {
 		try {
+			const bool began_paused = chip.emulator.GetPaused();
 			T4xCore::InstructionHook instruction;
+			T4xCore::FunctionHook function;
 			T4xCore::MemoryHook memory;
 			T4xCore::InterruptHook interrupt;
-			if (on_core_instruction) instruction = [this](uint32_t before, uint32_t after, uint8_t sp) {
+			if (on_core_instruction) instruction = [this, began_paused](uint32_t before, uint32_t after, uint8_t sp) {
 				InstructionEventArgs args{before, after}; args.stack_pointer = sp;
-				RaiseEvent(on_core_instruction, chip, args); return args.should_break;
+				RaiseEvent(on_core_instruction, chip, args);
+				return args.should_break || (!began_paused && chip.emulator.GetPaused());
 			};
 			if (on_core_memory_read || on_core_memory_write) memory = [this](uint32_t address, uint8_t& value, bool write) {
 				MemoryEventArgs args{address, false, value};
@@ -185,15 +192,17 @@ public:
 			if (on_interrupt) interrupt = [this](uint8_t index) {
 				InterruptEventArgs args{index}; RaiseEvent(on_interrupt, chip, args); return args.handled;
 			};
-			core->SetDebugHooks(std::move(instruction), std::move(memory), std::move(interrupt));
-			core->EnableFunctionEvents(bool(on_t4x_call_function) || bool(on_t4x_function_return) || HasCoreFunctionHooks());
-			core->RunBatch(instructions);
-			for (const auto& event : core->TakeFunctionEvents()) {
-				StandaloneFunctionEventArgs args{{event.frame.pc, event.frame.lr}, event.registers, event.backtrace};
-				RaiseCoreFunction(chip, args, event.call);
-				if (event.call) { RaiseEvent(on_t4x_call_function, args); }
-				else { RaiseEvent(on_t4x_function_return, args); }
+			if (on_t4x_call_function || on_t4x_function_return || HasCoreFunctionHooks()) {
+				function = [this, began_paused](const T4xCore::FunctionEvent& event) {
+					StandaloneFunctionEventArgs args{{event.frame.pc, event.frame.lr}, event.registers, event.backtrace};
+					RaiseCoreFunction(chip, args, event.call);
+					if (event.call) { RaiseEvent(on_t4x_call_function, args); }
+					else { RaiseEvent(on_t4x_function_return, args); }
+					return !began_paused && chip.emulator.GetPaused();
+				};
 			}
+			core->SetDebugHooks(std::move(instruction), std::move(memory), std::move(interrupt), std::move(function));
+			core->RunBatch(instructions);
 			if (core->LastDebugStop().stopped()) chip.emulator.SetPaused(true);
 			return true;
 		}

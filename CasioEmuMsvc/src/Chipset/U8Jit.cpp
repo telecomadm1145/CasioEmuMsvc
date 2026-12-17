@@ -53,6 +53,13 @@ namespace casioemu {
 			return ctx->t0 + (uint64_t(ctx->done) + index) * ctx->step;
 		}
 
+		bool BoundaryRequired(const U8JitContext& ctx, Chipset& chip) {
+			return chip.BatchDirty() || chip.CodeGeneration() != ctx.generation ||
+				chip.CodeMappingBits() != ctx.mapping ||
+				int(chip.cpu.GetInterpreter()) != ctx.interpreter ||
+				chip.cpu.fetch_addition != 2 || !ctx.owner->Eligible() || ctx.emulator->GetPaused();
+		}
+
 		// ---- Helpers called from generated code. They never throw: an
 		// exception is parked in the context and rethrown by U8Jit::Run.
 		// A slow access ends the block if it synchronized the machine or
@@ -64,7 +71,7 @@ namespace casioemu {
 				chip.SetBatchTick(UnitTick(ctx, index));
 				++ctx->stats->slow_accesses;
 				const uint8_t value = chip.mmu.ReadData(address);
-				if (chip.BatchDirty() || chip.cpu.fetch_addition != 2) ctx->exit = 1;
+				if (BoundaryRequired(*ctx, chip)) ctx->exit = 1;
 				return value;
 			}
 			catch (...) {
@@ -81,7 +88,7 @@ namespace casioemu {
 				chip.SetBatchTick(UnitTick(ctx, index));
 				++ctx->stats->slow_accesses;
 				chip.mmu.WriteData(address, uint8_t(value));
-				if (chip.BatchDirty() || chip.cpu.fetch_addition != 2) ctx->exit = 1;
+				if (BoundaryRequired(*ctx, chip)) ctx->exit = 1;
 			}
 			catch (...) {
 				ctx->error = std::current_exception();
@@ -100,9 +107,9 @@ namespace casioemu {
 				chip.SetBatchTick(UnitTick(ctx, index));
 				++ctx->stats->interpreted;
 				cpu.Next();
-				return chip.BatchDirty() || cpu.reg_pc.raw != expected_pc || cpu.reg_csr.raw != csr ||
-					cpu.fetch_addition != 2 || !cpu.cpu_run_stat || chip.run_mode != Chipset::RM_RUN ||
-					uint8_t(chip.InterruptPending()) != ctx->pending || chip.InterruptAcceptable() || emulator.GetPaused();
+				return BoundaryRequired(*ctx, chip) || cpu.reg_pc.raw != expected_pc || cpu.reg_csr.raw != csr ||
+					!cpu.cpu_run_stat || chip.run_mode != Chipset::RM_RUN ||
+					uint8_t(chip.InterruptPending()) != ctx->pending || chip.InterruptAcceptable();
 			}
 			catch (...) {
 				ctx->error = std::current_exception();
@@ -610,6 +617,8 @@ namespace casioemu {
 
 	U8Jit::U8Jit(Emulator& emulator) : emulator(emulator), impl(std::make_unique<Impl>()) {
 		impl->MapSegments(emulator);
+		mapping = emulator.chipset.CodeMappingBits();
+		generation = emulator.chipset.CodeGeneration();
 	}
 	U8Jit::~U8Jit() = default;
 
@@ -618,7 +627,7 @@ namespace casioemu {
 	bool U8Jit::Eligible() const {
 		auto& chip = emulator.chipset;
 		auto& cpu = chip.cpu;
-		return !cpu.Debug().NeedsBoundaryChecks() && !cpu.Debug().StackTracking() && !HasCoreFunctionHooks() &&
+		return !chip.HasLegacyRomView() && !cpu.Debug().NeedsBoundaryChecks() && !cpu.Debug().StackTracking() && !HasCoreFunctionHooks() &&
 			!chip.mmu.HasDebugMemory() && !on_instruction && !on_core_instruction &&
 			!on_memory_read && !on_memory_write && !on_core_memory_read && !on_core_memory_write;
 	}
@@ -628,12 +637,16 @@ namespace casioemu {
 		for (auto& segment : impl->segments) segment = nullptr;
 		impl->runtime.reset();
 		impl->MapSegments(emulator);
+		mapping = emulator.chipset.CodeMappingBits();
+		generation = emulator.chipset.CodeGeneration();
 		++stats.flushes;
 	}
 
 	uint32_t U8Jit::Run(U8JitContext& ctx, uint32_t max_insns) {
 		auto& chip = emulator.chipset;
 		auto& cpu = chip.cpu;
+		if (!max_insns || !Eligible()) return 0;
+		if (generation != chip.CodeGeneration() || mapping != chip.CodeMappingBits()) Flush();
 		const uint16_t csr = cpu.reg_csr.raw, pc = cpu.reg_pc.raw;
 		// Fetch would normalize these first; leave the rare cases to it.
 		if ((csr & ~cpu.impl_csr_mask) || (pc & 1) || csr > 15 || cpu.fetch_addition != 2)
@@ -651,6 +664,10 @@ namespace casioemu {
 		if (!slot.fn) return 0;
 		ctx.emulator = &emulator;
 		ctx.stats = &stats;
+		ctx.owner = this;
+		ctx.generation = generation;
+		ctx.mapping = mapping;
+		ctx.interpreter = int(cpu.GetInterpreter());
 		ctx.max_insns = max_insns;
 		ctx.done = 0;
 		ctx.exit = 0;

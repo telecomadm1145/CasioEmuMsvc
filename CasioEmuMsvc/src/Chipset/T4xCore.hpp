@@ -99,7 +99,9 @@ namespace casioemu {
 		using InstructionHook = std::function<bool(uint32_t, uint32_t, uint8_t)>;
 		using MemoryHook = std::function<bool(uint32_t, uint8_t&, bool)>;
 		using InterruptHook = std::function<bool(uint8_t)>;
-		void SetDebugHooks(InstructionHook instruction, MemoryHook memory, InterruptHook interrupt);
+		using FunctionHook = std::function<bool(const FunctionEvent&)>;
+		void SetDebugHooks(InstructionHook instruction, MemoryHook memory, InterruptHook interrupt,
+			FunctionHook function = {});
 		void RequestContinue(bool honor_breakpoints = true);
 		void RequestStepInto();
 		void RequestStepOver();
@@ -123,7 +125,10 @@ namespace casioemu {
 		void LoadState(std::istream& in);
 
 	private:
-		mutable std::mutex mutex;
+		// Observers can inspect/patch the stopped machine from the execution
+		// thread; nested execution is barred by executing below.
+		mutable std::recursive_mutex mutex;
+		bool executing = false;
 		const unsigned dram_banks;
 		std::array<uint16_t, 65536> rom{};
 		State state{};
@@ -135,15 +140,16 @@ namespace casioemu {
 			uint32_t address;
 			operator uint8_t() const {
 				uint8_t v = *value;
-				if (core->memory_hook) {
+				if (auto hook = core->memory_hook) {
 					uint8_t replacement = v;
-					if (core->memory_hook(address, replacement, false)) v = replacement;
+					if (hook(address, replacement, false)) v = replacement;
 				}
 				if (core->tracking_memory) core->MemoryAccess(address, v, false);
 				return v;
 			}
 			Cell& operator=(uint8_t v) {
-				if (!core->memory_hook || !core->memory_hook(address, v, true)) *value = v;
+				auto hook = core->memory_hook;
+				if (!hook || !hook(address, v, true)) *value = v;
 				if (core->tracking_memory) core->MemoryAccess(address, v, true);
 				return *this;
 			}
@@ -172,6 +178,7 @@ namespace casioemu {
 		InstructionHook instruction_hook;
 		MemoryHook memory_hook;
 		InterruptHook interrupt_hook;
+		FunctionHook function_hook;
 		DebugStop debug_stop;
 		DebugStopReason run_mode = DebugStopReason::None;
 		uint16_t run_target = 0, instruction_pc = 0;

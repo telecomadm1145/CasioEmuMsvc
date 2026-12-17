@@ -107,6 +107,7 @@ namespace casioemu {
 
 	bool ePSCPU::LoadRom(const std::vector<unsigned char>& rom, Eps6800RomFormat format) {
 		const std::lock_guard lock(state_mutex_);
+		if (executing_) return false;
 		const unsigned char* data = rom.data();
 		size_t size = rom.size();
 		std::vector<unsigned char> packed;
@@ -122,6 +123,7 @@ namespace casioemu {
 		}
 		if (!machine_state_load_rom_image(state_, data, size))
 			return false;
+		jit.Flush();
 		rom_format_ = format;
 		rom_word_count_ = flash_loaded_ ? kMaximumRomWords + kFlashWords : size / kPackedBytesPerWord;
 		return true;
@@ -129,10 +131,11 @@ namespace casioemu {
 
 	bool ePSCPU::LoadFlash(const std::vector<unsigned char>& flash) {
 		const std::lock_guard lock(state_mutex_);
-		if (flash.size() != kFlashWords * kPackedBytesPerWord)
+		if (executing_ || flash.size() != kFlashWords * kPackedBytesPerWord)
 			return false;
 		if (!machine_state_load_flash_image(state_, flash.data(), flash.size()))
 			return false;
+		jit.Flush();
 		flash_loaded_ = true;
 		rom_word_count_ = kMaximumRomWords + kFlashWords;
 		return true;
@@ -189,16 +192,18 @@ namespace casioemu {
 		return true;
 	}
 
-	void ePSCPU::Reset() {
-		const std::lock_guard lock(state_mutex_);
+	void ePSCPU::ResetDebugSessionLocked(bool reset_counters) {
 		break_requested_.store(false, std::memory_order_relaxed);
-		machine_state_reset(state_);
+		execution_boundary_checked_ = false;
+		skip_current_breakpoint_ = false;
 		debug_run_mode_ = DebugRunMode::Continue;
 		honor_execution_breakpoints_ = true;
 		honor_memory_breakpoints_ = true;
 		last_debug_stop_ = {};
-		instruction_count_ = 0;
-		cycle_count_ = 0;
+		if (reset_counters) {
+			instruction_count_ = 0;
+			cycle_count_ = 0;
+		}
 		timer_cycle_phase_ = 0;
 		idle_timer_checkpoint_ = std::chrono::steady_clock::now();
 		trace_buffer_.clear();
@@ -206,20 +211,20 @@ namespace casioemu {
 		ResetLcdHistoryLocked();
 	}
 
+	void ePSCPU::Reset() {
+		const std::lock_guard lock(state_mutex_);
+		if (executing_) return;
+		machine_state_reset(state_);
+		jit.Flush();
+		ResetDebugSessionLocked(true);
+	}
+
 	void ePSCPU::ClearRamAndReset() {
 		const std::lock_guard lock(state_mutex_);
+		if (executing_) return;
 		machine_state_clear_ram_and_reset(state_);
-		debug_run_mode_ = DebugRunMode::Continue;
-		honor_execution_breakpoints_ = true;
-		honor_memory_breakpoints_ = true;
-		last_debug_stop_ = {};
-		instruction_count_ = 0;
-		cycle_count_ = 0;
-		timer_cycle_phase_ = 0;
-		idle_timer_checkpoint_ = std::chrono::steady_clock::now();
-		trace_buffer_.clear();
-		memory_break_pending_ = false;
-		ResetLcdHistoryLocked();
+		jit.Flush();
+		ResetDebugSessionLocked(true);
 	}
 
 	void ePSCPU::SetTimerCycleDivisor(uint32_t divisor) {
@@ -246,11 +251,15 @@ namespace casioemu {
 
 	void ePSCPU::Next() {
 		const std::lock_guard lock(state_mutex_);
+		if (executing_) return;
+		CpuExecutionScope execute(executing_);
 		RunInstructionLocked(true);
 	}
 
 	bool ePSCPU::RunFrame(uint32_t idle_timer_cycles) {
 		const std::lock_guard lock(state_mutex_);
+		if (executing_) return false;
+		CpuExecutionScope execute(executing_);
 		if (ConsumeBreakRequestLocked())
 			return true;
 		constexpr uint32_t kLegacyActiveInstructions = 2000;
@@ -322,6 +331,19 @@ namespace casioemu {
 			return true;
 		memory_break_pending_ = false;
 		const uint32_t pc_before = machine_state_debug_program_counter(state_);
+		// Check the first boundary after SetPC/reset/new breakpoint too.
+		// Continues after an execution stop bypass that same address once;
+		// a boundary already checked by the previous instruction is not
+		// counted twice (notably for skip-count and short debugger runs).
+		if (!execution_boundary_checked_ && !skip_current_breakpoint_ &&
+			AtExecutionBreakpointLocked(pc_before)) {
+			execution_boundary_checked_ = true;
+			RecordStopLocked(Eps6800DebugStopReason::ExecutionBreakpoint, pc_before);
+			debug_run_mode_ = DebugRunMode::Continue;
+			return true;
+		}
+		execution_boundary_checked_ = false;
+		skip_current_breakpoint_ = false;
 		const uint8_t stack_pointer_before = machine_state_debug_stack_depth(state_);
 		const uint8_t interrupt_pending = machine_state_interrupt_pending(state_);
 		const uint32_t instruction = machine_state_debug_fetch_instruction(state_, pc_before);
@@ -358,22 +380,23 @@ namespace casioemu {
 		const uint8_t stack_pointer_after = machine_state_debug_stack_depth(state_);
 		RecordTraceLocked(pc_before, instruction, pc_after);
 		const uint8_t accumulator = machine_state_debug_accumulator(state_);
-		if (function_hook_ && (instruction_info.flags & MACHINE_DEBUG_INSTRUCTION_CALL)) {
-			function_hook_(pc_after, pc_before + instruction_info.words, true,
-				accumulator, BacktraceLocked());
+		if (auto hook = function_hook_) {
+			if (instruction_info.flags & MACHINE_DEBUG_INSTRUCTION_CALL) {
+				hook(pc_after, pc_before + instruction_info.words, true, accumulator, BacktraceLocked());
+			}
+			else if (instruction_info.flags & MACHINE_DEBUG_INSTRUCTION_RETURN) {
+				hook(pc_after, pc_after, false, accumulator, BacktraceLocked());
+			}
 		}
-		else if (function_hook_ && (instruction_info.flags & MACHINE_DEBUG_INSTRUCTION_RETURN)) {
-			function_hook_(pc_after, pc_after, false, accumulator, BacktraceLocked());
-		}
-		if (interrupt_hook_ && interrupt_pending && stack_pointer_after > stack_pointer_before) {
-			interrupt_hook_((interrupt_pending & INT_LEVEL4_TIMINT) ? 4 : 1);
+		if (auto hook = interrupt_hook_; hook && interrupt_pending && stack_pointer_after > stack_pointer_before) {
+			hook((interrupt_pending & INT_LEVEL4_TIMINT) ? 4 : 1);
 		}
 
 		Eps6800DebugStopReason reason = Eps6800DebugStopReason::None;
-		if (instruction_hook_ && instruction_hook_(pc_before, pc_after, stack_pointer_after))
+		if (auto hook = instruction_hook_; hook && hook(pc_before, pc_after, stack_pointer_after))
 			reason = Eps6800DebugStopReason::Hook;
 		if (reason == Eps6800DebugStopReason::None && !ShouldStopLocked(pc_after, stack_pointer_after, reason))
-			return false;
+			return ConsumeBreakRequestLocked();
 		RecordStopLocked(reason, pc_after);
 		debug_run_mode_ = DebugRunMode::Continue;
 		return true;
@@ -424,20 +447,21 @@ namespace casioemu {
 			break;
 		}
 
-		if (honor_execution_breakpoints_) {
-			if (auto it = execution_breakpoints_.find(pc_after);
-				it != execution_breakpoints_.end() && it->second.enabled) {
-				++it->second.hit_count;
-				if (it->second.hit_count > it->second.skip_count) {
-					reason = Eps6800DebugStopReason::ExecutionBreakpoint;
-					return true;
-				}
-			}
-		}
-		return false;
+		execution_boundary_checked_ = true;
+		if (!AtExecutionBreakpointLocked(pc_after)) return false;
+		reason = Eps6800DebugStopReason::ExecutionBreakpoint;
+		return true;
+	}
+
+	bool ePSCPU::AtExecutionBreakpointLocked(uint32_t pc) {
+		if (!honor_execution_breakpoints_) return false;
+		const auto it = execution_breakpoints_.find(pc);
+		return it != execution_breakpoints_.end() && it->second.enabled &&
+			++it->second.hit_count > it->second.skip_count;
 	}
 
 	void ePSCPU::RecordStopLocked(Eps6800DebugStopReason reason, uint32_t pc) {
+		last_debug_stop_ = {};
 		last_debug_stop_.reason = reason;
 		last_debug_stop_.program_counter = pc;
 		last_debug_stop_.instruction_count = instruction_count_;
@@ -456,8 +480,10 @@ namespace casioemu {
 	}
 
 	bool ePSCPU::OnMemoryAccessLocked(uint32_t address, uint8_t& value, bool write, bool before) {
-		if (before)
-			return memory_hook_ ? memory_hook_(address, value, write) : false;
+		if (before) {
+			auto hook = memory_hook_;
+			return hook ? hook(address, value, write) : false;
+		}
 		for (auto& breakpoint : memory_breakpoints_) {
 			if (!breakpoint.enabled || breakpoint.address != address || breakpoint.write != write)
 				continue;
@@ -766,6 +792,9 @@ namespace casioemu {
 
 	void ePSCPU::RequestContinue(bool honor_breakpoints) {
 		const std::lock_guard lock(state_mutex_);
+		skip_current_breakpoint_ = last_debug_stop_.reason == DebugStopReason::ExecutionBreakpoint &&
+			last_debug_stop_.program_counter == machine_state_debug_program_counter(state_);
+		execution_boundary_checked_ = false;
 		debug_run_mode_ = DebugRunMode::Continue;
 		honor_execution_breakpoints_ = honor_breakpoints;
 		honor_memory_breakpoints_ = honor_breakpoints;
@@ -774,6 +803,7 @@ namespace casioemu {
 
 	void ePSCPU::RequestStepInto() {
 		const std::lock_guard lock(state_mutex_);
+		skip_current_breakpoint_ = true;
 		debug_run_mode_ = DebugRunMode::StepInto;
 		honor_execution_breakpoints_ = true;
 		honor_memory_breakpoints_ = true;
@@ -783,6 +813,7 @@ namespace casioemu {
 	void ePSCPU::RequestStepOver() {
 		const std::lock_guard lock(state_mutex_);
 		const uint32_t pc = machine_state_debug_program_counter(state_);
+		skip_current_breakpoint_ = true;
 		const uint16_t word = machine_state_debug_read_rom_word(state_, pc);
 		machine_debug_instruction_info instruction_info{};
 		machine_state_debug_decode_instruction(state_, word, &instruction_info);
@@ -804,6 +835,7 @@ namespace casioemu {
 		uint32_t return_pc = 0;
 		if (!machine_state_debug_step_out_target(state_, &target_depth, &return_pc))
 			return false;
+		skip_current_breakpoint_ = true;
 		debug_run_mode_ = DebugRunMode::StepOut;
 		debug_target_stack_pointer_ = target_depth;
 		debug_target_pc_ = return_pc;
@@ -836,8 +868,10 @@ namespace casioemu {
 		const std::lock_guard lock(state_mutex_);
 		if (word_address >= rom_word_count_)
 			return;
-		execution_breakpoints_.try_emplace(word_address,
-			Eps6800ExecutionBreakpoint{.address = word_address});
+		if (execution_breakpoints_.try_emplace(word_address,
+			Eps6800ExecutionBreakpoint{.address = word_address}).second &&
+			word_address == machine_state_debug_program_counter(state_))
+			execution_boundary_checked_ = false;
 	}
 
 	bool ePSCPU::ConfigureExecutionBreakpoint(const Eps6800ExecutionBreakpoint& breakpoint) {
@@ -845,6 +879,8 @@ namespace casioemu {
 		if (breakpoint.address >= rom_word_count_)
 			return false;
 		execution_breakpoints_[breakpoint.address] = breakpoint;
+		if (breakpoint.address == machine_state_debug_program_counter(state_))
+			execution_boundary_checked_ = false;
 		return true;
 	}
 
@@ -984,6 +1020,8 @@ namespace casioemu {
 	void ePSCPU::SetPC(uint32_t word_address) {
 		const std::lock_guard lock(state_mutex_);
 		machine_state_debug_set_program_counter(state_, word_address);
+		execution_boundary_checked_ = false;
+		skip_current_breakpoint_ = false;
 	}
 
 	void ePSCPU::SaveState(std::ostream& stream) const {
@@ -1009,6 +1047,8 @@ namespace casioemu {
 	}
 
 	void ePSCPU::LoadState(std::istream& stream) {
+		const std::lock_guard lock(state_mutex_);
+		if (executing_) throw std::logic_error("LoadState requires an instruction boundary");
 		uint32_t magic = 0;
 		uint32_t size = 0;
 		stream.read(reinterpret_cast<char*>(&magic), sizeof(magic));
@@ -1021,18 +1061,14 @@ namespace casioemu {
 		if (!stream)
 			throw std::runtime_error("Truncated EPS6800 snapshot");
 
-		machine_snapshot* snapshot = machine_snapshot_from_data(data.data(), data.size());
+		const std::unique_ptr<machine_snapshot, decltype(&machine_snapshot_free)> snapshot(
+			machine_snapshot_from_data(data.data(), data.size()), machine_snapshot_free);
 		if (!snapshot)
 			throw std::runtime_error("Invalid EPS6800 snapshot payload");
-		{
-			const std::lock_guard lock(state_mutex_);
-			machine_state_load_snapshot(state_, snapshot);
-			timer_cycle_phase_ = 0;
-			idle_timer_checkpoint_ = std::chrono::steady_clock::now();
-			machine_state_debug_set_memory_access_callback(state_, &ePSCPU::MemoryAccessThunk, this);
-			machine_state_set_lcd_change_callback(state_, &ePSCPU::LcdChangeThunk, this);
-			ResetLcdHistoryLocked();
-		}
-		machine_snapshot_free(snapshot);
+		machine_state_load_snapshot(state_, snapshot.get());
+		jit.Flush();
+		machine_state_debug_set_memory_access_callback(state_, &ePSCPU::MemoryAccessThunk, this);
+		machine_state_set_lcd_change_callback(state_, &ePSCPU::LcdChangeThunk, this);
+		ResetDebugSessionLocked(false);
 	}
 } // namespace casioemu

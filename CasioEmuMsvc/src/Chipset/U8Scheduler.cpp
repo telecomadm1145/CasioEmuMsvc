@@ -28,6 +28,8 @@ uint64_t EdgeIn(uint64_t count, uint64_t period, uint64_t phase) {
 uint64_t Chipset::RunSlice(uint64_t budget) {
 	const std::lock_guard execution_lock(emulator.access_mx);
 	if (epscpu || t4x) throw std::logic_error("RunSlice uses U8 chipset ticks; use Run for standalone cores");
+	if (cpu_executing) return 0;
+	CpuExecutionScope execute(cpu_executing);
 	return RunU8Slice(budget);
 }
 
@@ -206,10 +208,6 @@ uint64_t Chipset::RunCpuBatch(uint64_t span) {
 	U8Jit* blocks = nullptr;
 	if (cpu.GetInterpreter() == CPU::Interpreter::Jit && U8Jit::Supported()) {
 		if (!jit) jit = std::make_unique<U8Jit>(emulator);
-		if (code_invalidated) {
-			jit->Flush();
-			code_invalidated = false;
-		}
 		if (jit->Eligible()) blocks = jit.get();
 	}
 	U8JitContext block_context;
@@ -233,12 +231,9 @@ uint64_t Chipset::RunCpuBatch(uint64_t span) {
 			SetBatchTick(t);
 			cpu_batch.limit = span;
 			uint64_t ran = 0;
-			if (blocks) {
-				// Code may change mid-batch (flash programming through the bus).
-				if (code_invalidated) {
-					blocks->Flush();
-					code_invalidated = false;
-				}
+			// A device/helper can arm a stop, install a hook or turn JIT off
+			// during this batch. Do not reuse yesterday's eligibility.
+			if (blocks && cpu.GetInterpreter() == CPU::Interpreter::Jit && blocks->Eligible()) {
 				// A block runs instructions at t, t + step, ... up to the span end.
 				block_context.t0 = t;
 				block_context.step = step;

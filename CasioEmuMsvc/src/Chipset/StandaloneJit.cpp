@@ -528,6 +528,7 @@ bool StandaloneJit::RunEps(machine_state*, uint32_t, bool, uint8_t, bool, uint32
 StandaloneJit::StandaloneJit() = default;
 StandaloneJit::~StandaloneJit() = default;
 void StandaloneJit::SetEnabled(bool enable) {
+	if (!enable && enabled) Flush();
 	if (enable && Supported() && !impl) {
 		impl.reset(new (std::nothrow) Impl);
 		if (!impl) ++stats.compile_failures;

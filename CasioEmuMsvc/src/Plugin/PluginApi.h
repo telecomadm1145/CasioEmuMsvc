@@ -103,7 +103,9 @@ public:
 	virtual void SetStatus(RunStatus status) = 0;
 	virtual RunStatus GetStatus() = 0;
 
-	// Version 1
+	// Legacy direct image view. Must not be changed concurrently with the
+	// machine. A retained pointer disables native U8 translation for that
+	// emulator. Use ReadCode/WriteCode for coherent access on all CPU cores.
 	virtual void* GetRom() = 0;
 	virtual size_t GetRomSize() = 0;
 };

@@ -55,6 +55,7 @@ bool low_perf_ext = true;
 SDL_Texture* bg_txt = nullptr;
 
 int CheckStandaloneModel(const std::string& directory, uint64_t frames);
+int CheckJitDebuggerIntegration(const std::string& directory);
 int CheckStandaloneIntegration(const std::string& directory);
 int CheckStandaloneJit(const std::vector<std::string>& args);
 int CheckCpuCoreAdapters(const std::string& u8_directory, const std::string& scratch_directory);
@@ -923,6 +924,7 @@ namespace {
 			"  cemu_headless core-check <u8-model-dir> <scratch-dir>\n"
 			"  cemu_headless u8-check <u8-model-dir>\n"
 			"  cemu_headless cpu-jit-model <eps-or-t4x-model-dir> [frames=40]\n"
+			"  cemu_headless cpu-jit-debug-check <new-scratch-dir>\n"
 			"  cemu_headless cpu-jit-integration <new-scratch-dir>\n"
 			"  cemu_headless cpu-jit-check <eps|t4x|all> [--seed S] [--iterations N] [--exhaustive] [--bench]\n"
             "  cemu_headless debug-check <u8-model-dir>\n"
@@ -948,6 +950,7 @@ int main(int argc, char** argv) {
 		if (cmd == "jit-check") return CheckU8Jit(std::vector<std::string>(argv + 2, argv + argc));
 		if (cmd == "cpu-jit-model" && (argc == 3 || argc == 4))
 			return CheckStandaloneModel(argv[2], argc == 4 ? ParseU64(argv[3]) : 40);
+		if (cmd == "cpu-jit-debug-check" && argc == 3) return CheckJitDebuggerIntegration(argv[2]);
 		if (cmd == "cpu-jit-integration" && argc == 3) return CheckStandaloneIntegration(argv[2]);
 		if (cmd == "cpu-jit-check") return CheckStandaloneJit(std::vector<std::string>(argv + 2, argv + argc));
 		if (cmd == "core-check" && argc == 4) return CheckCpuCoreAdapters(argv[2], argv[3]);
