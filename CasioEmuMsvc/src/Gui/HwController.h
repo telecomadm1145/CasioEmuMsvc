@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "Ui.hpp"
 #include "../Peripheral/ScreenGate.hpp"
 extern float screen_fading_blending_coefficient;

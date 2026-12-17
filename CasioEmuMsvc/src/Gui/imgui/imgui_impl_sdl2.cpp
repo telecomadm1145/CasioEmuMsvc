@@ -1,4 +1,4 @@
-﻿// dear imgui: Platform Backend for SDL2
+// dear imgui: Platform Backend for SDL2
 // This needs to be used along with a Renderer (e.g. DirectX11, OpenGL3, Vulkan..)
 // (Info: SDL2 is a cross-platform general purpose library for handling windows, inputs, graphics context creation, etc.)
 // (Prefer SDL 2.0.5+ for full feature support.)
@@ -144,17 +144,64 @@ static void ImGui_ImplSDL2_SetClipboardText(void*, const char* text)
 // Note: native IME will only display if user calls SDL_SetHint(SDL_HINT_IME_SHOW_UI, "1") _before_ SDL_CreateWindow().
 static void ImGui_ImplSDL2_SetPlatformImeData(ImGuiContext*,ImGuiViewport*, ImGuiPlatformImeData* data)
 {
+    static bool s_imeWasVisible = false; // previous WantVisible, used to detect a new focus (rising edge)
     if (data->WantVisible)
     {
-        /*SDL_Rect r;
+        // FIX: SDL_SetTextInputRect must be called alongside SDL_StartTextInput.
+        // On iOS this tells the system exactly where the cursor/input field is,
+        // which is required for the system keyboard toolbar to enable its
+        // Paste button (and autocorrect positioning). Without it the Paste
+        // button stays greyed out even when the clipboard has content.
+        SDL_Rect r;
         r.x = (int)data->InputPos.x;
         r.y = (int)data->InputPos.y;
         r.w = 1;
         r.h = (int)data->InputLineHeight;
-        SDL_SetTextInputRect(&r);*/
-        SDL_StartTextInput();
+        SDL_SetTextInputRect(&r);
+        // FIX: on iOS, SDL_StartTextInput() tears down and recreates the
+        // hidden native UITextField every time it's called, even if text
+        // input is already active. This callback can fire on consecutive
+        // frames (e.g. the cursor moving, or the input rect shifting as
+        // docked windows/safe-area insets settle), and other code paths
+        // (RopCompilerUI's own mobile-keyboard manager, Ui.cpp's tap-to-
+        // dismiss check) can also call SDL_Start/StopTextInput() in the
+        // same or a neighboring frame. Calling SDL_StartTextInput() again
+        // while it's already active is exactly what makes the on-screen
+        // keyboard visibly flash open and instantly close, so only call it
+        // on the actual off->on transition; just refresh the rect otherwise.
+        if (!SDL_IsTextInputActive()) {
+            SDL_StartTextInput();
+        }
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IOS)
+        else if (!s_imeWasVisible) {
+            // FIX: a text field just gained focus (rising edge) but SDL already
+            // reports text input as active. That state is stale -- e.g. left over
+            // from another window/startup UI, or a first-responder request that
+            // iOS ignored before the view was ready -- so no keyboard is on
+            // screen and the guard above would never start it. The user then had
+            // to tap away and tap again. Re-arm text input once per focus, only
+            // when the on-screen keyboard is really not shown (so it can never
+            // flash an already visible keyboard).
+            SDL_Window* focus = SDL_GetKeyboardFocus();
+            if (!focus || !SDL_IsScreenKeyboardShown(focus)) {
+                SDL_StopTextInput();
+                SDL_StartTextInput();
+            }
+        }
+#endif
+        s_imeWasVisible = true;
     }else {
-        // SDL_StopTextInput();
+        s_imeWasVisible = false;
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IOS)
+        // On mobile, the on-screen keyboard must be explicitly dismissed
+        // when no ImGui text field is focused (e.g. user tapped outside
+        // the input area). Desktop platforms keep this disabled to avoid
+        // IME flicker, see note above.
+        // Same idempotency guard as above: don't call Stop if we're
+        // already stopped (avoids fighting other Start callers mid-frame).
+        if (SDL_IsTextInputActive())
+            SDL_StopTextInput();
+#endif
     }
 }
 
@@ -402,6 +449,13 @@ static bool ImGui_ImplSDL2_Init(SDL_Window* window, SDL_Renderer* renderer)
     io.GetClipboardTextFn = ImGui_ImplSDL2_GetClipboardText;
     io.ClipboardUserData = nullptr;
     io.PlatformSetImeDataFn = ImGui_ImplSDL2_SetPlatformImeData;
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IOS)
+    // Start every window with text input off, so the first tap on a text field is a
+    // real off->on transition and shows the on-screen keyboard (SDL keeps this state
+    // globally, so it can be left "active" by a previous window).
+    if (SDL_IsTextInputActive())
+        SDL_StopTextInput();
+#endif
 
     // Load mouse cursors
     bd->MouseCursors[ImGuiMouseCursor_Arrow] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);

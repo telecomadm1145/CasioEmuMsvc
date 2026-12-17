@@ -41,6 +41,9 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#ifdef __IOS__
+#include "IOSNativeBridge.h"
+#endif
 #ifdef ENABLE_SENTRY
 #include <sentry.h>
 #endif
@@ -78,7 +81,14 @@ void RenderStatusBar() {
 	ImGuiViewport* viewport = ImGui::GetMainViewport();
 	float barHeight = GetStatusBarHeight();
 	
-	ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x, viewport->Pos.y + viewport->Size.y - barHeight));
+#ifdef __IOS__
+	float safeBottom = getSafeBottom();
+	if (safeBottom < 0.0f) safeBottom = 0.0f;
+	float posY = viewport->Pos.y + viewport->Size.y - barHeight - safeBottom;
+#else
+	float posY = viewport->Pos.y + viewport->Size.y - barHeight;
+#endif
+	ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x, posY));
 	ImGui::SetNextWindowSize(ImVec2(viewport->Size.x, barHeight));
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 2.0f));
 #ifdef CASIOEMU_CORE_WEB
@@ -152,11 +162,11 @@ static ImGuiID RenderDockSpace(float reservedBottom) {
 }
 
 static void RenderDebuggerGuiWindows() {
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__IOS__)
 	ImGuiID dockspace_id = RenderDockSpace(GetStatusBarHeight());
 #endif
 	for (auto win : windows) {
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__IOS__)
 		if (dockspace_id != 0) {
 			ImGui::SetNextWindowDockID(dockspace_id, ImGuiCond_FirstUseEver);
 		}
@@ -164,7 +174,7 @@ static void RenderDebuggerGuiWindows() {
 		win->Render();
 	}
 
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__IOS__)
 	RenderStatusBar();
 #endif
 
@@ -221,7 +231,7 @@ static void RenderDebuggerGuiWindows() {
 	//	}
 	// #endif
 
-#ifdef SINGLE_WINDOW
+#if defined(SINGLE_WINDOW) || defined(__IOS__)
 	ImGui::SetNextWindowBgAlpha(0.0f);
 	ImGui::Begin("Overlay", nullptr,
 		ImGuiWindowFlags_NoDecoration |
@@ -233,7 +243,12 @@ static void RenderDebuggerGuiWindows() {
 
 	auto& tm = ThemeManager::Instance();
 	float safeAreaPadding = tm.padding * 1.5f;
-	ImGui::SetWindowPos(ImVec2(safeAreaPadding, safeAreaPadding));
+#ifdef __IOS__
+	float safeAreaTop = getSafeTop();
+#else
+	float safeAreaTop = 0.0f;
+#endif
+	ImGui::SetWindowPos(ImVec2(safeAreaPadding, safeAreaPadding + safeAreaTop));
 
 	float displayWidth = ImGui::GetIO().DisplaySize.x;
 	float totalWidth = displayWidth - (safeAreaPadding * 2);
@@ -269,6 +284,12 @@ static void RenderDebuggerGuiWindows() {
 	}
 	// Let's record where we are.
 	top_bar_size = ImGui::GetCursorPosY();
+#ifdef __IOS__
+	{
+		ImGuiWindow* toolbar_win = ImGui::FindWindowByName("Overlay");
+		if (toolbar_win) ImGui::BringWindowToDisplayFront(toolbar_win);
+	}
+#endif
 	ImGui::End();
 #endif
 }
@@ -279,7 +300,7 @@ void gui_loop() {
 
 	ImGuiIO& io = ImGui::GetIO();
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 	ThemeManager::Instance().UpdateUIScale();
 #endif
 
@@ -291,7 +312,7 @@ void gui_loop() {
 	RenderDebuggerGuiWindows();
 	ImGui::Render();
 #ifndef CASIOEMU_CORE_WEB
-#ifdef SINGLE_WINDOW
+#if defined(SINGLE_WINDOW) || defined(__IOS__)
 	ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData());
 #else
 	ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData());
@@ -355,9 +376,16 @@ static CodeViewer* CreateDebuggerGuiWindows() {
 		windows.push_back(item);
 	}
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
+	// Mobile: only show Calculator by default, debugger windows opened manually
 	for (auto item : windows) {
-		item->open = false;
+		bool is_calculator = (item->name && strcmp(item->name, "Calculator") == 0);
+		item->open = is_calculator;
+	}
+#else
+	// Desktop: open all windows by default (they dock as tabs)
+	for (auto item : windows) {
+		item->open = true;
 	}
 #endif
 
@@ -372,7 +400,7 @@ CodeViewer* test_gui(bool* guiCreated, SDL_Window* wnd, SDL_Renderer* rnd) {
 	window = wnd;
 	renderer = rnd;
 #else
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 	window = SDL_CreateWindow("CasioEmuMsvc Debugger",
 		SDL_WINDOWPOS_CENTERED,
 		SDL_WINDOWPOS_CENTERED,
@@ -423,7 +451,8 @@ CodeViewer* test_gui(bool* guiCreated, SDL_Window* wnd, SDL_Renderer* rnd) {
 	ImGui::CreateContext();
 	ImGuiIO& io = ImGui::GetIO();
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
+	ThemeManager::Instance().LoadSettings();
 	ThemeManager::Instance().UpdateUIScale();
 #endif
 
@@ -574,7 +603,7 @@ namespace UIHelpers {
 
 void gui_cleanup() {
 #ifndef CASIOEMU_CORE_WEB
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__IOS__)
 #ifndef SINGLE_WINDOW
 	if (window) {
 		int x, y, w, h;
@@ -588,7 +617,7 @@ void gui_cleanup() {
 		ThemeManager::Instance().SaveSettings();
 	}
 #endif
-#endif
+#endif // !ANDROID && !IOS
 	ImGui_ImplSDLRenderer2_Shutdown();
 	ImGui_ImplSDL2_Shutdown();
 	ImGui::DestroyContext();

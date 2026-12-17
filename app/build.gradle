@@ -18,6 +18,15 @@ def copyLocaleAssetsTask = tasks.register('copyLocaleAssets', Sync) {
         into 'locales'
     }
     into(generatedLocaleAssetsRoot)
+    doLast {
+        // locales/index.txt lets the native side enumerate the bundled .lc files
+        // (assets cannot be listed from C++).
+        def names = (rootProject.file('CasioEmuMsvc/locales').listFiles() ?: new File[0])
+            .findAll { it.name.endsWith('.lc') }*.name.sort()
+        def indexFile = new File(generatedLocaleAssetsRoot.get().asFile, 'locales/index.txt')
+        indexFile.parentFile.mkdirs()
+        indexFile.text = names.join('\n') + '\n'
+    }
 }
 
 android {
@@ -94,7 +103,18 @@ android {
             outputFileName = "u8emulator-${variant.name}-${abiName}-v${variant.versionName}.apk"
         }
         variant.mergeAssetsProvider.configure {
+            // Fix: explicitly depend on copyLocaleAssets so locale files are
+            // present before assets are merged (avoids implicit dependency warning).
+            dependsOn(copyLocaleAssetsTask)
             dependsOn("externalNativeBuild${variant.name.capitalize()}")
+        }
+    }
+
+    // Fix: lintVital tasks use copyLocaleAssets output — declare mustRunAfter
+    // so Gradle task graph is explicit and doesn't fail with implicit_dependency error.
+    tasks.whenTaskAdded { task ->
+        if (task.name.startsWith('lintVital') || task.name.startsWith('generateReleaseLintVitalReportModel')) {
+            task.mustRunAfter(copyLocaleAssetsTask)
         }
     }
 
@@ -135,7 +155,6 @@ dependencies {
     //implementation 'androidx.appcompat:appcompat:1.3.0'
     implementation fileTree(include: ['*.jar'], dir: 'libs')
 }
-
 sentry {
     org = "t5-j7"
     projectName = "android"

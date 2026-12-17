@@ -27,33 +27,37 @@ extern std::vector<class UIWindow*> windows;
 void SetDebugbreak(void); 
 class UIWindow {
 public:
-	UIWindow(const char* name) : name(name) {
-#ifdef __ANDROID__
-		inital_size = ImVec2(
-			800 * ThemeManager::Instance().fontScale,
-			800 * ThemeManager::Instance().fontScale);
+    UIWindow(const char* name) : name(name) {
+#if defined(__ANDROID__) || defined(__IOS__)
+        inital_size = ImVec2(
+            800 * ThemeManager::Instance().fontScale,
+            800 * ThemeManager::Instance().fontScale);
 #else
-		inital_size = ImVec2(800, 800);
+        inital_size = ImVec2(800, 800);
 #endif
-	}
-	const char* name{};
-	bool open = true;
-	bool bring_to_front_requested = false;
-	ImVec2 inital_size;
-	ImGuiWindowFlags flags{};
+    }
+    const char* name{};
+    bool open = true;
+    bool bring_to_front_requested = false;
+    ImVec2 inital_size;
+    ImGuiWindowFlags flags{};
 
-	virtual void Render() {
-		if (!open)
-			return;
-#ifdef __ANDROID__
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-			ImVec2(ThemeManager::Instance().padding, ThemeManager::Instance().padding));
-#endif
-		if (bring_to_front_requested) {
-			ImGui::SetNextWindowFocus();
-			bring_to_front_requested = false;
-		}
-		ImGui::SetNextWindowSize(inital_size, ImGuiCond_FirstUseEver);
+    virtual void Render() {
+        if (!open && !bring_to_front_requested)
+            return;
+        #if defined(__ANDROID__) || defined(__IOS__)
+        ImGui::PushStyleVar(
+            ImGuiStyleVar_WindowPadding,
+            ImVec2(ThemeManager::Instance().padding,
+                   ThemeManager::Instance().padding));
+        #endif
+
+        ImGui::SetNextWindowSize(inital_size, ImGuiCond_FirstUseEver);
+
+        if (bring_to_front_requested) {
+            ImGui::SetNextWindowFocus();
+            bring_to_front_requested = false;
+        }
 #ifdef CASIOEMU_CORE_WEB
 		if (ImGui::Begin(name, nullptr, flags)) {
 #else
@@ -63,9 +67,9 @@ public:
 		}
 		ImGui::End();
 
-#ifdef __ANDROID__
-		ImGui::PopStyleVar();
-#endif
+        #if defined(__ANDROID__) || defined(__IOS__)
+        ImGui::PopStyleVar();
+        #endif
 	}
 	void BringToFront() {
 		open = true;

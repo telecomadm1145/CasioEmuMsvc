@@ -1,4 +1,4 @@
-﻿#include "SysDialog.h"
+#include "SysDialog.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -351,11 +351,222 @@ extern "C" {
             env->ReleaseStringUTFChars(uri, cUri);
         }
     }
+    JNIEXPORT void JNICALL Java_com_tele_u8emulator_Game_onImportFailed(JNIEnv* env, jclass clazz) { SDL_Log("Import failed"); }
+}
+#endif
 
-    JNIEXPORT void JNICALL Java_com_tele_u8emulator_Game_onImportFailed(JNIEnv* env, jclass clazz) {
-        SDL_Log("Import failed");
+// --- KHỐI THÊM MỚI: HỖ TRỢ NATIVE MACOS VÀ IOS ---
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#include <iostream>
+#include <cstdio>
+#include <memory>
+#include <array>
+#include <algorithm>
+#include <filesystem>
+#include <functional>
+
+std::function<void(std::filesystem::path)> SystemDialogs::fileOpenCallback;
+std::function<void(std::filesystem::path)> SystemDialogs::fileSaveCallback;
+std::function<void(std::filesystem::path)> SystemDialogs::folderOpenCallback;
+std::function<void(std::filesystem::path)> SystemDialogs::folderSaveCallback;
+
+#if TARGET_OS_IPHONE
+
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+
+// NOTE: the file on disk is "IOSNativeBridge.h" (capital I). The include
+// below must match that case exactly -- macOS's default case-insensitive
+// filesystem hides a mismatch here, but it breaks on a case-sensitive one
+// (e.g. Linux cross-builds, or a case-sensitive APFS volume).
+#include "IOSNativeBridge.h"
+
+@interface SysDialogDelegate : NSObject <UIDocumentPickerDelegate>
+@property (nonatomic, assign) std::function<void(std::filesystem::path)> callback;
+@end
+
+@implementation SysDialogDelegate
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    if (urls.count > 0 && self.callback) {
+        NSURL *url = urls.firstObject;
+        BOOL secured = [url startAccessingSecurityScopedResource];
+        
+        NSString *tempDir = NSTemporaryDirectory();
+        NSString *fileName = [url lastPathComponent];
+        NSString *tempPath = [tempDir stringByAppendingPathComponent:fileName];
+        
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if ([fm fileExistsAtPath:tempPath]) {
+            [fm removeItemAtPath:tempPath error:nil];
+        }
+        [fm copyItemAtURL:url toURL:[NSURL fileURLWithPath:tempPath] error:nil];
+        
+        if (secured) {
+            [url stopAccessingSecurityScopedResource];
+        }
+        
+        auto callback = self.callback;
+        // The document picker is still in the middle of dismissing itself when
+        // this delegate method fires. If the callback presents another UIKit
+        // view (e.g. an error alert via SDL_ShowSimpleMessageBox), it ends up
+        // racing with that dismissal, which can leave the new alert's buttons
+        // unresponsive. Defer to the next run loop turn so the picker has
+        // fully finished dismissing before anything else is presented.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            callback(std::filesystem::path([tempPath UTF8String]));
+        });
     }
 }
+@end
+
+static UIViewController* getRootVC() {
+    UIWindow *keyWindow = nil;
+    for (UIWindow *window in UIApplication.sharedApplication.windows) {
+        if (window.isKeyWindow) {
+            keyWindow = window;
+            break;
+        }
+    }
+    return keyWindow.rootViewController;
+}
+
+void SystemDialogs::OpenFileDialog(std::function<void(std::filesystem::path)> callback) {
+    SysDialogDelegate *delegate = [[SysDialogDelegate alloc] init];
+    delegate.callback = callback;
+    
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.data", @"public.content"] inMode:UIDocumentPickerModeImport];
+    picker.delegate = delegate;
+    
+    // Retain the delegate by associating it with the picker (simple hack to keep it alive without ARC issues)
+    objc_setAssociatedObject(picker, "SysDialogDelegate", delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    
+    UIViewController *vc = getRootVC();
+    [vc presentViewController:picker animated:YES completion:nil];
+}
+
+void SystemDialogs::SaveFileDialog(std::string preferred_name, std::function<void(std::filesystem::path)> callback) {
+    // iOS has no dialog that hands back an arbitrary writable destination
+    // path the way the Win32/macOS "Save As" panels do -- a
+    // UIDocumentPickerViewController's export mode can only hand off a file
+    // that already exists on disk with real content. So instead we:
+    //   1. Compute a private temp file path (no picker needed for this --
+    //      the app's own temp directory is always writable).
+    //   2. Call the caller's callback with that temp path *synchronously*,
+    //      exactly like the other platforms do, so the existing call sites
+    //      (RomPackage export, snapshot export, asm export, ...) can write
+    //      their bytes with a plain std::ofstream, unmodified.
+    //   3. Once that write has finished, hand the now-populated temp file to
+    //      the native export/share picker (IOSNativeBridge.mm's
+    //      saveFileDialog:) so the user can choose the real destination
+    //      (Files, iCloud Drive, AirDrop, etc).
+    if (!callback) return;
+
+    std::error_code ec;
+    std::filesystem::path tempDir = std::filesystem::temp_directory_path(ec);
+    if (ec) {
+        std::cerr << "[SystemDialogs] SaveFileDialog: no temp directory available: " << ec.message() << std::endl;
+        return;
+    }
+    tempDir /= "casioemu_export";
+    // Start from a clean slate so a stale file from a previous export never
+    // lingers around or gets offered up by mistake.
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+    if (ec) {
+        std::cerr << "[SystemDialogs] SaveFileDialog: cannot create temp directory: " << ec.message() << std::endl;
+        return;
+    }
+
+    std::string safeName = preferred_name.empty() ? std::string("export.dat") : preferred_name;
+    std::filesystem::path tempPath = tempDir / safeName;
+
+    callback(tempPath); // caller writes the real bytes here (e.g. Binary::Write)
+
+    if (std::filesystem::exists(tempPath, ec)) {
+        saveFileDialog(tempPath.string().c_str());
+    } else {
+        std::cerr << "[SystemDialogs] SaveFileDialog: caller did not write " << tempPath << ", nothing to export.\n";
+    }
+}
+
+void SystemDialogs::OpenFolderDialog(std::function<void(std::filesystem::path)> callback) {
+    SysDialogDelegate *delegate = [[SysDialogDelegate alloc] init];
+    delegate.callback = callback;
+    
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.folder"] inMode:UIDocumentPickerModeOpen];
+    picker.delegate = delegate;
+    objc_setAssociatedObject(picker, "SysDialogDelegate", delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    
+    UIViewController *vc = getRootVC();
+    [vc presentViewController:picker animated:YES completion:nil];
+}
+
+void SystemDialogs::SaveFolderDialog(std::function<void(std::filesystem::path)> callback) {
+    OpenFolderDialog(callback);
+}
+
+#else
+
+// MACOS implementation
+
+
+static std::string exec_apple_script(const std::string& script) {
+    std::string cmd = "osascript -e " + script;
+    std::array<char, 128> buffer;
+    std::string result;
+    std::unique_ptr<FILE, decltype(&pclose)> pipe(popen(cmd.c_str(), "r"), pclose);
+    if (!pipe) return "";
+    while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr) {
+        result += buffer.data();
+    }
+    // Xử lý xuống dòng thu được từ terminal mac
+    result.erase(std::remove(result.begin(), result.end(), '\n'), result.end());
+    result.erase(std::remove(result.begin(), result.end(), '\r'), result.end());
+    
+    // AppleScript trả về đường dẫn dạng POSIX đôi khi chứa "alias " hoặc định dạng kiểu cũ, 
+    // Nhưng gọi với 'POSIX path of' sẽ trả về dạng chuỗi /path/to/file sạch.
+    return result;
+}
+
+// Hàm escape chuỗi ký tự tránh lỗi chuỗi trong AppleScript
+static std::string escape_mac_string(const std::string& str) {
+    std::string escaped;
+    for (char c : str) {
+        if (c == '"' || c == '\\') escaped += '\\';
+        escaped += c;
+    }
+    return escaped;
+}
+
+void SystemDialogs::OpenFileDialog(std::function<void(std::filesystem::path)> callback) {
+    // Kéo cửa sổ dialog lên trước (Frontmost) để không bị ẩn sau cửa sổ game/emulator
+    std::string script = "'choose file with prompt \"Select a file:\"'";
+    std::string path = exec_apple_script("text item 1 of (exec statement \"tell application \\\"System Events\\\" to set frontmost of (every process whose visible is true) to true\")"); 
+    // Chạy script lấy POSIX path
+    path = exec_apple_script("'POSIX path of (choose file)' 2>/dev/null");
+    if (!path.empty()) callback(std::filesystem::path(path));
+}
+
+void SystemDialogs::SaveFileDialog(std::string preferred_name, std::function<void(std::filesystem::path)> callback) {
+    std::string safe_name = escape_mac_string(preferred_name);
+    std::string script = "'POSIX path of (choose file name default name \"" + safe_name + "\" with prompt \"Save As:\")' 2>/dev/null";
+    std::string path = exec_apple_script(script);
+    if (!path.empty()) callback(std::filesystem::path(path));
+}
+
+void SystemDialogs::OpenFolderDialog(std::function<void(std::filesystem::path)> callback) {
+    std::string path = exec_apple_script("'POSIX path of (choose folder with prompt \"Select a folder:\")' 2>/dev/null");
+    if (!path.empty()) callback(std::filesystem::path(path));
+}
+
+void SystemDialogs::SaveFolderDialog(std::function<void(std::filesystem::path)> callback) {
+    // Trên Mac choose folder có thể dùng chung cho cả chọn nơi save folder
+    OpenFolderDialog(callback);
+}
+
+// --- SỬA ĐỔI KHỐI ĐỂ TRÁNH XUNG ĐỘT VỚI MACOS ---
+#endif
 #endif
 
 #if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__APPLE__)

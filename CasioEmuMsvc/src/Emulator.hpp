@@ -43,6 +43,7 @@ namespace casioemu {
 	public:
 		SDL_Renderer* renderer = nullptr;
 		SDL_Surface* interface_surface = nullptr;
+		SDL_Texture* tx = nullptr; // used by the iOS fork CalculatorWindow
 		SDL_Texture* interface_texture = nullptr;
 		SDL_Texture* scaled_interface_texture = nullptr;
 		int scaled_interface_texture_w = 0;
@@ -67,6 +68,12 @@ namespace casioemu {
 
 #ifndef CASIOEMU_CORE_WEB
 		std::atomic<bool> screenshot_requested{};
+		// --- iOS fork UI options (not consumed by the desktop ScreenOutput pipeline) ---
+		std::atomic<bool> screenshot_full_ui{true};
+		std::atomic<bool> screenshot_taken{false};
+		std::atomic<bool> mirror_as_tab{true};
+		std::atomic<bool> calculator_as_tab{false};
+		std::atomic<bool> recording_full_ui{true};
 		std::atomic<bool> mirroring_requested{};
 		std::atomic<bool> recording_requested{};
 		std::atomic<bool> recording_stop_requested{};

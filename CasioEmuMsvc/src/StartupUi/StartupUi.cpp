@@ -49,6 +49,20 @@
 #include "Ext/Random.hpp"
 #include "DiscordRPC.h"
 
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#include <limits.h>
+#endif
+
+#ifdef __IOS__
+#include "Ext/IOSNativeBridge.h"
+#endif
+// Included unconditionally (not just #ifdef __IOS__): ShortcutLaunch.h
+// provides its own internal no-op fallbacks for every other platform, via
+// #ifdef IOS/#else inside the header itself, specifically so call sites
+// like HandlePotentialShortcutLaunch() below don't need their own #ifdef
+// guards.
+#include "Ext/ShortcutLaunch.h"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -128,6 +142,8 @@ void RenderClippedSprite(SDL_Renderer* renderer, SDL_Texture* texture, const cas
 class ModelEditor : public UIWindow {
 	std::filesystem::path pth;
 	casioemu::ModelInfo mi;
+	std::string original_rom_path;
+	std::string original_flash_path;
 	int v;
 	int k;
 	char path1[260];
@@ -161,6 +177,8 @@ public:
 			path2[sizeof(path2) - 1] = '\0';
 			strncpy(path3, mi.flash_path.c_str(), sizeof(path3) - 1);
 			path3[sizeof(path3) - 1] = '\0';
+			original_rom_path = mi.rom_path;
+			original_flash_path = mi.flash_path;
 			strncpy(name, mi.model_name.c_str(), sizeof(name) - 1);
 			name[sizeof(name) - 1] = '\0';
 			color[0] = mi.ink_color.r / 255.0f;
@@ -502,6 +520,28 @@ public:
 					SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", "Duplicate KIKO values are not allowed.", nullptr);
 					return;
 				}
+				// If the user renamed the ROM/flash filename in the editor,
+				// rename the physical file on disk to match so the model
+				// isn't silently dropped from the list next time it's scanned
+				// (StartupUi's scan skips any model whose rom_path doesn't
+				// point at an existing file).
+				auto RenamePhysicalFile = [&](const std::string& old_name, const std::string& new_name) {
+					if (old_name.empty() || new_name.empty() || old_name == new_name)
+						return;
+					std::error_code ec;
+					std::filesystem::path old_full = pth / old_name;
+					std::filesystem::path new_full = pth / new_name;
+					if (std::filesystem::exists(old_full, ec) && !std::filesystem::exists(new_full, ec)) {
+						std::filesystem::rename(old_full, new_full, ec);
+						if (ec) {
+							SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Warning",
+								("Failed to rename '" + old_name + "' to '" + new_name + "': " + ec.message()).c_str(), nullptr);
+						}
+					}
+				};
+				RenamePhysicalFile(original_rom_path, mi.rom_path);
+				RenamePhysicalFile(original_flash_path, mi.flash_path);
+
 				casioemu::SaveModelInfoJson(pth, mi);
 				this->open = false;
 			}
@@ -710,7 +750,12 @@ static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const
 	}
 
 	if (!std::filesystem::exists(desktop_dir)) {
-		std::filesystem::create_directories(desktop_dir);
+		std::error_code ec;
+		std::filesystem::create_directories(desktop_dir, ec);
+		if (ec) {
+			std::cerr << "[Shortcut] Failed to create Desktop directory: " << ec.message() << "\n";
+			return false;
+		}
 	}
 
 	// Get executable path
@@ -753,10 +798,93 @@ static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const
 
 	return true;
 }
-#elif defined(__APPLE__)
+#elif defined(MACOS)
 static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const std::string& shortcut_name, const std::string& icon_path_str) {
-	std::cerr << "[Shortcut] macOS shortcut creation not implemented yet\n";
-	return false;
+
+	// Get Desktop path
+	const char* home = std::getenv("HOME");
+	if (!home) {
+		std::cerr << "[Shortcut] HOME not found\n";
+		return false;
+	}
+
+	std::filesystem::path desktop = std::filesystem::path(home) / "Desktop";
+
+	// macOS has no /proc/self/exe; resolve the real executable path via
+	// _NSGetExecutablePath instead.
+	uint32_t size = 0;
+	_NSGetExecutablePath(nullptr, &size);
+	std::string buffer(size, '\0');
+	_NSGetExecutablePath(buffer.data(), &size);
+	std::filesystem::path real_exe = std::filesystem::canonical(buffer);
+
+	std::filesystem::path abs_model = std::filesystem::absolute(model_path);
+
+	std::string sanitized = shortcut_name;
+	for (auto& c : sanitized)
+		if (c == ' ' || c == '/')
+			c = '_';
+
+	// .command file (click là chạy terminal)
+	std::filesystem::path file = desktop / (sanitized + ".command");
+
+	std::ofstream ofs(file);
+	if (!ofs) {
+		std::cerr << "[Shortcut] Failed to create macOS shortcut\n";
+		return false;
+	}
+
+	ofs << "#!/bin/bash\n";
+	ofs << "cd \"" << real_exe.parent_path().string() << "\"\n";
+	ofs << "open \"" << real_exe.string() << "\" --args \"" << abs_model.string() << "\"\n";
+
+	ofs.close();
+
+	// chmod +x
+	std::filesystem::permissions(file,
+		std::filesystem::perms::owner_exec |
+		std::filesystem::perms::group_exec |
+		std::filesystem::perms::others_exec,
+		std::filesystem::perm_options::add);
+
+	return true;
+}
+#elif defined(__IOS__)
+static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const std::string& shortcut_name, const std::string& icon_path_str) {
+	// Home Screen Quick Action (long-press the app's own icon to see it)
+	// via UIApplication.shortcutItems -- a fully native, synchronous,
+	// offline call. See IOSNativeBridge.mm (presentCreateHomeScreenShortcut)
+	// for the native side, CasioEmuAppDelegate.mm for how a tap is read
+	// back out of iOS, and HandlePotentialShortcutLaunch() further down in
+	// this file plus the unified check in casioemu.cpp's emulator loop for
+	// how that then routes into a direct model launch.
+	//
+	// See CreateDesktopShortcutWebClip() below for the alternative that
+	// produces a genuinely separate Home Screen icon instead.
+	std::string modelId = model_path.filename().string();
+	if (modelId.empty()) {
+		std::cerr << "[Shortcut] Cannot create a shortcut for an unnamed model path: " << model_path << "\n";
+		return false;
+	}
+	return presentCreateHomeScreenShortcut(modelId.c_str(), shortcut_name.c_str(), icon_path_str.c_str());
+}
+
+// A genuinely separate Home Screen icon (as opposed to the Quick Action
+// above, which requires a long-press on the app's *existing* icon). iOS has
+// no public API for a sideloaded app to place that icon itself -- a Web
+// Clip Configuration Profile (.mobileconfig), installed once through
+// Settings after this opens the native "Install Profile" flow, is the only
+// supported mechanism. See IOSNativeBridge.mm
+// (presentCreateHomeScreenWebClip) for the native side; it targets
+// casioemu://launch?model=<id>, exactly what ShortcutLaunch.h already knows
+// how to decode, so nothing on the launch-handling side needed to change.
+static bool CreateDesktopShortcutWebClip(const std::filesystem::path& model_path, const std::string& shortcut_name) {
+	std::string modelId = model_path.filename().string();
+	if (modelId.empty()) {
+		std::cerr << "[Shortcut] Cannot create a shortcut for an unnamed model path: " << model_path << "\n";
+		return false;
+	}
+	return presentCreateHomeScreenWebClip(modelId.c_str(), shortcut_name.c_str());
 }
 #endif
 
@@ -822,11 +950,21 @@ namespace casioemu {
 				std::getline(api_settings, value);
 				if (!value.empty()) std::snprintf(online_api, sizeof(online_api), "%s", value.c_str());
 			}
-			try {
-				OnlineModelClient client{online_api};
-				online_access_token = LoadOnlineToken(client.ApiBase());
+			// OnlineModelClient's constructor throws when the API address is
+			// empty, and online_api starts empty unless online_api.cfg exists
+			// (it doesn't on a fresh install). Don't construct it at all in
+			// that case — there's no online API configured, so there's no
+			// token to load either.
+			if (online_api[0] != '\0') {
+				try {
+					OnlineModelClient client{online_api};
+					online_access_token = LoadOnlineToken(client.ApiBase());
+				}
+				catch (...) {
+					online_access_token.clear();
+				}
 			}
-			catch (...) {
+			else {
 				online_access_token.clear();
 			}
 			std::ifstream ifs2{"roms.db", std::ifstream::binary};
@@ -845,106 +983,124 @@ namespace casioemu {
 		}
 		void Reload() {
 			loading = true;
-			std::filesystem::create_directory("models");
+			{
+				std::error_code ec;
+				std::filesystem::create_directory("models", ec);
+				// Non-fatal if this fails — the directory_iterator inside the
+				// scan thread below has its own try/catch and will just find
+				// nothing to enumerate.
+			}
 			std::thread thd([&]() {
 				models.clear();
-				for (auto& dir : std::filesystem::directory_iterator("models")) {
-					if (dir.path().filename() == ".online") continue;
-					if (dir.is_directory()) {
-						try {
-							printf("[StartupUI][Info] Checking %s\n", dir.path().string().c_str());
-							std::error_code ec;
-							std::string load_error;
-							ModelInfo mi{};
-							if (!LoadModelInfoFromFolder(dir.path(), mi, nullptr, &load_error)) {
-								printf("[StartupUI][Info] Unable to load model configuration for %s: %s\n", dir.path().string().c_str(), load_error.c_str());
+				try {
+					for (auto& dir : std::filesystem::directory_iterator("models")) {
+						if (dir.path().filename() == ".online") continue;
+						if (dir.is_directory()) {
+							try {
+								printf("[StartupUI][Info] Checking %s\n", dir.path().string().c_str());
+								std::error_code ec;
+								std::string load_error;
+								ModelInfo mi{};
+								if (!LoadModelInfoFromFolder(dir.path(), mi, nullptr, &load_error)) {
+									printf("[StartupUI][Info] Unable to load model configuration for %s: %s\n", dir.path().string().c_str(), load_error.c_str());
+									continue;
+								}
+								Model mod{};
+								mod.path = dir;
+								mod.name = mi.model_name;
+								mod.realhw = mi.real_hardware;
+								mod.type = HardwareStartupFilter(mi.hardware_id);
+								{
+									std::filesystem::path romPath = dir.path() / mi.rom_path;
+									if (mi.rom_path.empty() || !std::filesystem::exists(romPath) || !std::filesystem::is_regular_file(romPath, ec))
+										continue;
+									std::ifstream ifs2(romPath, std::ios::in | std::ios::binary);
+									if (!ifs2)
+										continue;
+									std::vector<byte> rom{std::istreambuf_iterator<char>{ifs2.rdbuf()}, std::istreambuf_iterator<char>{}};
+									ifs2.close();
+									std::vector<byte> flash{};
+
+									if (!mi.flash_path.empty()) {
+										std::filesystem::path flashPath = dir.path() / mi.flash_path;
+										if (std::filesystem::exists(flashPath) && std::filesystem::is_regular_file(flashPath, ec)) {
+											std::ifstream ifs3(flashPath, std::ios::in | std::ios::binary);
+											if (ifs3)
+												flash = {std::istreambuf_iterator<char>{ifs3.rdbuf()}, std::istreambuf_iterator<char>{}};
+										}
+									}
+									else if (mi.hardware_id == HW_FX_5800P && rom.size() > 0x20000) {
+										flash.assign(rom.begin() + 0x20000, rom.end());
+										rom.resize(0x20000);
+									}
+									auto ri = rom_info(rom, flash, mi.real_hardware);
+									if (ri.type != 0) {
+										switch (ri.type) {
+										case RomInfo::ES:
+											mod.type = "ES";
+											break;
+										case RomInfo::ESP:
+											mod.type = "ESP";
+											break;
+										case RomInfo::ESP2nd:
+											mod.type = "ESP2nd";
+											break;
+										case RomInfo::CWX:
+											mod.type = "CWX";
+											break;
+										case RomInfo::CWII:
+											mod.type = "CWII";
+											break;
+										case RomInfo::Fx5800p:
+											mod.type = "Fx5800p";
+											break;
+										default:
+											mod.type = "???";
+											break;
+										}
+									}
+									if (ri.ok) {
+										mod.version = ri.ver;
+										std::array<char, 8> key{};
+										memcpy(key.data(), mod.version.data(), 6);
+										auto iter = RomNames.find(key);
+										if (iter != RomNames.end())
+											mod.name = iter->second;
+										mod.checksum = tohex(ri.real_sum, 4);
+										mod.checksum2 = tohex(ri.desired_sum, 4);
+										mod.sum_good = ri.real_sum == ri.desired_sum ? "OK" : "NG";
+										// Safely form version key and id
+										std::array<char, 8> key2{};
+										std::memset(key2.data(), 0, key2.size());
+										std::memcpy(key2.data(), mod.version.data(), std::min<std::size_t>(6, mod.version.size()));
+										mod.id = tohex(*(unsigned long long*)ri.cid, 8);
+										if (ri.type == RomInfo::ES) {
+											auto a = get_pd(mi.pd_value);
+											mod.version += std::string(" (P") + a + ")";
+										}
+									}
+									else {
+										mod.show_sum = false;
+									}
+									printf("[StartupUI][Debug] Model Summary\n"
+										   "[StartupUI][Debug] Name: %s\n"
+										   "[StartupUI][Debug] Type: %s\n",
+										mod.name.c_str(), mod.type.c_str());
+								}
+								models.push_back(mod);
+							}
+							catch (...) {
+								std::cerr << "[StartupUI][Error] Failed to load model from " << dir.path().string() << std::endl;
 								continue;
 							}
-							Model mod{};
-							mod.path = dir;
-							mod.name = mi.model_name;
-							mod.realhw = mi.real_hardware;
-							mod.type = HardwareStartupFilter(mi.hardware_id);
-							{
-								std::filesystem::path romPath = dir.path() / mi.rom_path;
-								if (mi.rom_path.empty() || !std::filesystem::exists(romPath) || !std::filesystem::is_regular_file(romPath, ec))
-									continue;
-								std::ifstream ifs2(romPath, std::ios::in | std::ios::binary);
-								if (!ifs2)
-									continue;
-								std::vector<byte> rom{std::istreambuf_iterator<char>{ifs2.rdbuf()}, std::istreambuf_iterator<char>{}};
-								ifs2.close();
-								std::vector<byte> flash{};
-
-								if (!mi.flash_path.empty()) {
-									std::filesystem::path flashPath = dir.path() / mi.flash_path;
-									if (std::filesystem::exists(flashPath) && std::filesystem::is_regular_file(flashPath, ec)) {
-										std::ifstream ifs3(flashPath, std::ios::in | std::ios::binary);
-										if (ifs3)
-											flash = {std::istreambuf_iterator<char>{ifs3.rdbuf()}, std::istreambuf_iterator<char>{}};
-									}
-								}
-								auto ri = rom_info(rom, flash, mi.real_hardware);
-								if (ri.type != 0) {
-									switch (ri.type) {
-									case RomInfo::ES:
-										mod.type = "ES";
-										break;
-									case RomInfo::ESP:
-										mod.type = "ESP";
-										break;
-									case RomInfo::ESP2nd:
-										mod.type = "ESP2nd";
-										break;
-									case RomInfo::CWX:
-										mod.type = "CWX";
-										break;
-									case RomInfo::CWII:
-										mod.type = "CWII";
-										break;
-									case RomInfo::Fx5800p:
-										mod.type = "Fx5800p";
-										break;
-									default:
-										mod.type = "???";
-										break;
-									}
-								}
-								if (ri.ok) {
-									mod.version = ri.ver;
-									std::array<char, 8> key{};
-									memcpy(key.data(), mod.version.data(), 6);
-									auto iter = RomNames.find(key);
-									if (iter != RomNames.end())
-										mod.name = iter->second;
-									mod.checksum = tohex(ri.real_sum, 4);
-									mod.checksum2 = tohex(ri.desired_sum, 4);
-									mod.sum_good = ri.real_sum == ri.desired_sum ? "OK" : "NG";
-									// Safely form version key and id
-									std::array<char, 8> key2{};
-									std::memset(key2.data(), 0, key2.size());
-									std::memcpy(key2.data(), mod.version.data(), std::min<std::size_t>(6, mod.version.size()));
-									mod.id = tohex(*(unsigned long long*)ri.cid, 8);
-									if (ri.type == RomInfo::ES) {
-										auto a = get_pd(mi.pd_value);
-										mod.version += std::string(" (P") + a + ")";
-									}
-								}
-								else {
-									mod.show_sum = false;
-								}
-								printf("[StartupUI][Debug] Model Summary\n"
-									   "[StartupUI][Debug] Name: %s\n"
-									   "[StartupUI][Debug] Type: %s\n",
-									mod.name.c_str(), mod.type.c_str());
-							}
-							models.push_back(mod);
-						}
-						catch (const std::exception& e) {
-							std::cerr << "[StartupUI][Error] Failed to load model from " << dir.path().string() << ": " << e.what() << std::endl;
-							continue;
 						}
 					}
+				}
+				catch (const std::exception& e) {
+					std::cerr << "[StartupUI][Error] Failed to enumerate \"models\" directory: " << e.what() << std::endl;
+				}
+				catch (...) {
+					std::cerr << "[StartupUI][Error] Failed to enumerate \"models\" directory (unknown exception)" << std::endl;
 				}
 				loading = false;
 			});
@@ -958,7 +1114,6 @@ namespace casioemu {
 		bool show_shortcut_popup = false;
 		std::filesystem::path shortcut_model_path{};
 		char shortcut_name[260]{};
-		char shortcut_icon[260]{};
 
 		inline std::string generate_random_string(size_t length) {
 			return util::Random::random_string(length);
@@ -1015,7 +1170,10 @@ namespace casioemu {
 
 		void InvalidateOnlineLogin() {
 			ClearOnlineSessionState();
-			ClearOnlineToken(OnlineModelClient{online_api}.ApiBase());
+			if (online_api[0] != '\0') {
+				try { ClearOnlineToken(OnlineModelClient{online_api}.ApiBase()); }
+				catch (...) {}
+			}
 			online_status = "StartupUI.OnlineLoginExpired"_lc;
 		}
 
@@ -1040,6 +1198,10 @@ namespace casioemu {
 			ClearOnlineAuthorizationCallback();
 #endif
 			SaveOnlineApiAddress();
+			if (online_api[0] == '\0') {
+				online_status = "StartupUI.OnlineApiEmpty"_lc;
+				return;
+			}
 			OnlineModelClient client{online_api};
 			ClearOnlineToken(client.ApiBase());
 			ClearOnlineSessionState();
@@ -1171,14 +1333,20 @@ namespace casioemu {
 				online_authorization_pending = false;
 				online_authorization_deadline = 0;
 				if (online_loopback) { online_loopback->Stop(); online_loopback.reset(); }
-				SaveOnlineToken(OnlineModelClient{online_api}.ApiBase(), online_access_token);
+				if (online_api[0] != '\0') {
+					try { SaveOnlineToken(OnlineModelClient{online_api}.ApiBase(), online_access_token); }
+					catch (...) {}
+				}
 				online_status = OnlineTokenPersistenceAvailable()
 					? std::string("StartupUI.OnlineLoginSuccess"_lc)
 					: std::string("StartupUI.OnlineLoginSessionOnly"_lc);
 				BeginLoadOnlineModels();
 				break;
 			case OnlineOperation::Logout:
-				ClearOnlineToken(OnlineModelClient{online_api}.ApiBase());
+				if (online_api[0] != '\0') {
+					try { ClearOnlineToken(OnlineModelClient{online_api}.ApiBase()); }
+					catch (...) {}
+				}
 				ClearOnlineSessionState();
 				online_status = "StartupUI.OnlineLoggedOut"_lc;
 				break;
@@ -1251,7 +1419,7 @@ namespace casioemu {
 				online_status = "StartupUI.OnlineAuthorizationExpired"_lc;
 			}
 			const ImVec2 viewport_size = ImGui::GetMainViewport()->WorkSize;
-#ifdef __ANDROID__
+#ifdef CASIOEMU_MOBILE
 			const ImVec2 online_popup_size(viewport_size.x * 0.96f, viewport_size.y * 0.90f);
 #else
 			const ImVec2 online_popup_size(
@@ -1383,7 +1551,7 @@ namespace casioemu {
 			}
 			if (show_update && std::filesystem::exists("locale.txt")) {
 				const ImVec2 work_size = ImGui::GetMainViewport()->WorkSize;
-#ifdef __ANDROID__
+#ifdef CASIOEMU_MOBILE
 				const ImVec2 update_popup_size(work_size.x * 0.96f, work_size.y * 0.90f);
 #else
 				const ImVec2 update_popup_size(
@@ -1431,20 +1599,25 @@ namespace casioemu {
 			}
 			auto& io = ImGui::GetIO();
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 			ThemeManager::Instance().UpdateUIScale();
 			auto& tm = ThemeManager::Instance();
 			float scaledWidth = tm.windowWidth;
 			float scaledHeight = tm.windowHeight;
 			float fontScale = tm.fontScale;
 			float padding = tm.padding;
-			float buttonHeight = tm.buttonHeight;
+			float buttonHeight = tm.buttonHeight * 1.15f; // Slightly taller, easier to tap precisely
 
 			float contentWidth = scaledWidth * 0.95f;
 			float searchBarWidth = contentWidth * 0.45f;
 			float filterWidth = contentWidth * 0.25f;
-			float tableHeight = scaledHeight * 0.35f;
-			float buttonWidth = contentWidth * 0.3f;
+			float tableHeight = scaledHeight * 0.38f; // A bit more room so rows aren't cramped
+			// Three buttons (Import.../Refresh/Online Models) render on one row via
+			// SameLine(), so their combined width — 3*buttonWidth plus the two gaps
+			// between them — must fit inside contentWidth. A flat 0.45x multiplier
+			// (3 * 0.45 = 1.35x) always overflowed off-screen regardless of fontScale.
+			float buttonRowGap = padding * 4.0f; // matches the SameLine() spacing below
+			float buttonWidth = (contentWidth - buttonRowGap * 2.0f) / 3.0f;
 #else
 			float scaledWidth = io.DisplaySize.x;
 			float scaledHeight = io.DisplaySize.y;
@@ -1458,7 +1631,7 @@ namespace casioemu {
 			float buttonWidth = 200.0f;
 #endif
 			ImGui::Begin("StartupUI.Title"_lc);
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padding, padding));
 			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(padding * 1.5f, padding));
 			ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, ImVec2(padding, padding * 0.5f));
@@ -1511,21 +1684,21 @@ namespace casioemu {
 				ImGui::OpenPopup("StartupUI.EnterPassword"_lc);
 			}
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 			ImGui::SetNextWindowSize(ImVec2(contentWidth * 0.8f, 0));
 #endif
 
 			if (ImGui::BeginPopupModal("StartupUI.EnterPassword"_lc, NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
 				ImGui::TextUnformatted("StartupUI.PasswordPopupHint"_lc);
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 				float inputWidth = ImGui::GetContentRegionAvail().x - padding * 2;
 				ImGui::PushItemWidth(inputWidth);
 #endif
 
 				ImGui::InputText("##password", password, IM_ARRAYSIZE(password), ImGuiInputTextFlags_Password);
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 				ImGui::PopItemWidth();
 #endif
 
@@ -1533,7 +1706,7 @@ namespace casioemu {
 					ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Password incorrect. Please try again.");
 				}
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padding, buttonHeight * 0.25f));
 #endif
 				if (ImGui::Button("Button.Positive"_lc)) {
@@ -1565,7 +1738,7 @@ namespace casioemu {
 					ImGui::CloseCurrentPopup();
 				}
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 				ImGui::PopStyleVar();
 #endif
 
@@ -1573,7 +1746,7 @@ namespace casioemu {
 			}
 
 			if (loading) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 				ImGui::PopStyleVar(3);
 #endif
 				ImGui::End();
@@ -1582,10 +1755,14 @@ namespace casioemu {
 
 			ImGui::TextUnformatted("StartupUI.ChooseModelHint"_lc);
 			ImGui::Separator();
-			ImGui::TextUnformatted("StartupUI.RecentlyUsed"_lc);
+			ImGui::Spacing();
+			{
+				ImVec4 accent = ImGui::GetStyle().Colors[ImGuiCol_ButtonHovered];
+				ImGui::TextColored(accent, "%s", "StartupUI.RecentlyUsed"_lc);
+			}
 
 			if (ImGui::BeginTable("Recently", 4, pretty_table | ImGuiTableFlags_ScrollY, ImVec2(0, tableHeight))) {
-				RenderHeaders();
+				RenderHeaders(fontScale);
 				auto i = 114;
 				auto ru = recently_used;
 				for (auto& s : ru) {
@@ -1599,6 +1776,7 @@ namespace casioemu {
 				}
 				ImGui::EndTable();
 			}
+			ImGui::Spacing();
 
 			if (ImGui::CollapsingHeader("StartupUI.AllModel"_lc)) {
 				ImGui::SetNextItemWidth(searchBarWidth);
@@ -1626,7 +1804,7 @@ namespace casioemu {
 				ImGui::Checkbox("StartupUI.DontShowEmuRom"_lc, &not_show_emu);
 
 				if (ImGui::BeginTable("All", 4, pretty_table | ImGuiTableFlags_ScrollY, ImVec2(0, tableHeight))) {
-					RenderHeaders();
+					RenderHeaders(fontScale);
 					auto i = 114;
 					for (auto& model : models) {
 						bool matches_filter = (strcmp(current_filter, "##") == 0) || (current_filter == model.type);
@@ -1652,25 +1830,17 @@ namespace casioemu {
 				ImGui::SetNextItemWidth(300);
 				ImGui::InputText("##shortcut_name", shortcut_name, sizeof(shortcut_name));
 
-				ImGui::TextUnformatted("StartupUI.ShortcutIconHint"_lc);
-				ImGui::SetNextItemWidth(300);
-				ImGui::InputText("##shortcut_icon", shortcut_icon, sizeof(shortcut_icon));
-				ImGui::SameLine();
-				if (ImGui::Button("...##icon_browse")) {
-					SystemDialogs::OpenFileDialog([&](std::filesystem::path f) {
-						strncpy(shortcut_icon, f.string().c_str(), sizeof(shortcut_icon) - 1);
-						shortcut_icon[sizeof(shortcut_icon) - 1] = '\0';
-					});
-				}
-				ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.0f), "%s", "StartupUI.ShortcutIconOptional"_lc); // Make Clang happy.
-
 				ImGui::Spacing();
 				ImGui::Separator();
 				ImGui::Spacing();
 
+#if defined(__IOS__)
+				if (ImGui::Button("StartupUI.CreateQuickAction"_lc, ImVec2(160, 0))) {
+#else
 				if (ImGui::Button("Button.Positive"_lc, ImVec2(120, 0))) {
+#endif
 					std::string name_str = shortcut_name;
-					std::string icon_str = shortcut_icon;
+					std::string icon_str; // icon path field removed; always use the default icon
 					if (!name_str.empty()) {
 						try {
 							bool ok = CreateDesktopShortcut(shortcut_model_path, name_str, icon_str);
@@ -1694,6 +1864,37 @@ namespace casioemu {
 						ImGui::CloseCurrentPopup();
 					}
 				}
+#if defined(__IOS__)
+				ImGui::SameLine();
+				if (ImGui::Button("StartupUI.CreateHomeScreenIcon"_lc, ImVec2(200, 0))) {
+					std::string name_str = shortcut_name;
+					if (!name_str.empty()) {
+						try {
+							bool ok = CreateDesktopShortcutWebClip(shortcut_model_path, name_str);
+							if (!ok) {
+								SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+									"StartupUI.CreateShortcutTitle"_lc,
+									"StartupUI.ShortcutFailed"_lc, nullptr);
+							}
+							// On success there's no "created" message box here
+							// (unlike the Quick Action button above): iOS's own
+							// "Install Profile" sheet is about to take over the
+							// screen, so a message box would just be another
+							// dialog stacked underneath it.
+						}
+						catch (const std::exception& e) {
+							std::cerr << "[Shortcut] Error: " << e.what() << std::endl;
+							SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+								"StartupUI.CreateShortcutTitle"_lc,
+								"StartupUI.ShortcutFailed"_lc, nullptr);
+						}
+						ImGui::CloseCurrentPopup();
+					}
+				}
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+					ImGui::SetTooltip("%s", "StartupUI.CreateHomeScreenIconHint"_lc);
+				}
+#endif
 				ImGui::SameLine();
 				if (ImGui::Button("Button.Negative"_lc, ImVec2(120, 0))) {
 					ImGui::CloseCurrentPopup();
@@ -1701,16 +1902,16 @@ namespace casioemu {
 				ImGui::EndPopup();
 			}
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 			ImGui::PopStyleVar(3);
 #endif
 			ImGui::End();
 		}
-		void RenderHeaders() {
-			ImGui::TableSetupColumn("StartupUI.RomName"_lc, ImGuiTableColumnFlags_WidthStretch, 200);
-			ImGui::TableSetupColumn("StartupUI.RomVer"_lc, ImGuiTableColumnFlags_WidthFixed, 120);
-			ImGui::TableSetupColumn("StartupUI.RomSum"_lc, ImGuiTableColumnFlags_WidthFixed, 130);
-			ImGui::TableSetupColumn("StartupUI.RomType"_lc, ImGuiTableColumnFlags_WidthFixed, 70);
+		void RenderHeaders(float scale = 1.0f) {
+			ImGui::TableSetupColumn("StartupUI.RomName"_lc, ImGuiTableColumnFlags_WidthStretch, 200 * scale);
+			ImGui::TableSetupColumn("StartupUI.RomVer"_lc, ImGuiTableColumnFlags_WidthFixed, 120 * scale);
+			ImGui::TableSetupColumn("StartupUI.RomSum"_lc, ImGuiTableColumnFlags_WidthFixed, 130 * scale);
+			ImGui::TableSetupColumn("StartupUI.RomType"_lc, ImGuiTableColumnFlags_WidthFixed, 70 * scale);
 			// ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 80);
 			ImGui::TableHeadersRow();
 		}
@@ -1729,7 +1930,7 @@ namespace casioemu {
 				if (pwd_op) {
 					ImGui::InputText("##input_pwd", password, 60);
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__)
 					if (ImGui::MenuItem("StartupUI.Export"_lc)) {
 						RomPackage rp{};
 						try {
@@ -1866,6 +2067,9 @@ namespace casioemu {
 				}
 				else {
 					if (ImGui::MenuItem("StartupUI.Launch"_lc)) {
+#if defined(__ANDROID__) || defined(__IOS__)
+						ThemeManager::Instance().LoadSettings();
+#endif
 						selected_path = model.path;
 						auto iter = std::find_if(recently_used.begin(), recently_used.end(),
 							[&](auto& x) {
@@ -1886,7 +2090,9 @@ namespace casioemu {
 #endif
 					if (ImGui::MenuItem("StartupUI.Edit"_lc)) {
 						try {
-							windows2->push_back(new ModelEditor(model.path));
+							auto* editor = new ModelEditor(model.path);
+							editor->open = true;
+							windows2->push_back(editor);
 						}
 						catch (const std::exception& e) {
 							SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", "Failed to open model editor.", nullptr);
@@ -1895,7 +2101,6 @@ namespace casioemu {
 					if (ImGui::MenuItem("StartupUI.CreateShortcut"_lc)) {
 						strncpy(shortcut_name, model.name.c_str(), sizeof(shortcut_name) - 1);
 						shortcut_name[sizeof(shortcut_name) - 1] = '\0';
-						shortcut_icon[0] = '\0';
 						shortcut_model_path = model.path;
 						show_shortcut_popup = true;
 					}
@@ -1954,9 +2159,21 @@ public:
 };
 class CopyrightWatermark : public UIWindow {
 	std::vector<UIWindow*>* windows3;
+	bool first_render = true;
 
 public:
 	CopyrightWatermark(std::vector<UIWindow*>* windows3) : UIWindow("Copyright Warning"), windows3(windows3) {
+		// sui_loop() docks the "StartupUI.Title" window into the central
+		// dock node of the viewport's DockSpace via SetNextWindowDockID.
+		// Without NoDocking, ImGui also auto-docks THIS window into the
+		// same node, where it ends up hidden *behind* the StartupUI tab
+		// — that's why the Copyright Warning was invisible on both
+		// iOS and Android in this fork even though push_back ran.
+		// NoResize / NoMove / NoCollapse pin the overlay to the screen.
+		flags = ImGuiWindowFlags_NoDocking
+		      | ImGuiWindowFlags_NoResize
+		      | ImGuiWindowFlags_NoMove
+		      | ImGuiWindowFlags_NoCollapse;
 	}
 	void RenderCore() override {
 		ImGui::TextWrapped(startup_copyright_warn);
@@ -1972,15 +2189,59 @@ public:
 	void Render() override {
 		if (!open)
 			return;
-		auto& io = ImGui::GetIO();
-		ImGui::SetNextWindowSize({io.DisplaySize.x, io.DisplaySize.y}, ImGuiCond_Appearing);
-		ImGui::SetNextWindowPos({});
+		// Use the viewport's *Work* rect (already shrunk for the iOS
+		// safe area by sui_loop) so the overlay isn't clipped by the
+		// notch / Dynamic Island / home indicator on iOS. On Android,
+		// Work == DisplaySize, so behaviour is unchanged there.
+		ImGuiViewport* vp = ImGui::GetMainViewport();
+		if (vp && vp->WorkSize.x > 0.0f && vp->WorkSize.y > 0.0f) {
+			ImGui::SetNextWindowSize(vp->WorkSize, ImGuiCond_Always);
+			ImGui::SetNextWindowPos(vp->WorkPos, ImGuiCond_Always);
+		} else {
+			// First-frame fallback (viewport not laid out yet): use the
+			// raw SDL display size so the window still gets a non-zero
+			// size and isn't collapsed to nothing by ImGui.
+			auto& io = ImGui::GetIO();
+			ImGui::SetNextWindowSize({io.DisplaySize.x, io.DisplaySize.y}, ImGuiCond_Always);
+			ImGui::SetNextWindowPos({0.0f, 0.0f}, ImGuiCond_Always);
+		}
+		// Grab focus on the very first render so the overlay is drawn
+		// on top of the docked StartupUI.Title window instead of being
+		// buried under it. Modal popups (LanguageChooser) still go on
+		// top of this — that's expected and they close once a
+		// language is picked.
+		if (first_render) {
+			ImGui::SetNextWindowFocus();
+			first_render = false;
+		}
 		if (ImGui::Begin(name, &open, flags)) {
 			RenderCore();
 		}
 		ImGui::End();
 	}
 };
+
+// Checks whether an SDL event is our Home Screen shortcut calling back into
+// the app -- either a Quick Action tap (TakePendingShortcutModel(), set by
+// CasioEmuAppDelegate.mm) or, for backward compatibility, a tap on a
+// shortcut created by an older build of this app (the casioemu:// URL
+// scheme, resolved via ResolveShortcutLaunchEvent()) -- and if so sets
+// ui.selected_path so the startup loop below exits straight into that
+// model, the same way tapping a LiveContainer web clip drops you straight
+// into the contained app instead of LiveContainer's own app list. See
+// Ext/ShortcutLaunch.h: casioemu.cpp needs this same check while a
+// *different* model is already running, see the comment at the top of that
+// header.
+static inline void HandlePotentialShortcutLaunch(const SDL_Event& event, casioemu::StartupUi& ui) {
+	std::string pending = TakePendingShortcutModel();
+	if (!pending.empty()) {
+		ui.selected_path = pending;
+		return;
+	}
+	auto resolved = ResolveShortcutLaunchEvent(event);
+	if (!resolved.empty())
+		ui.selected_path = resolved;
+}
 
 void HandleStartupEvent(const SDL_Event& event) {
 #ifdef __ANDROID__
@@ -2045,7 +2306,7 @@ StartupSelection sui_loop() {
 	io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 	ThemeManager::Instance().ApplyDefaultTheme();
 	ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w = 1.0f;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__IOS__)
 	windows2->push_back(new CopyrightWatermark(windows2));
 #endif
 	ImGui_ImplSDL2_InitForSDLRenderer(window2, renderer2);
@@ -2083,6 +2344,7 @@ StartupSelection sui_loop() {
 			if (event.type == frame_event) {
 				needs_render = true;
 			}
+			HandlePotentialShortcutLaunch(event, ui);
 			while (SDL_PollEvent(&event)) {
 				HandleStartupEvent(event);
 				if (event.type == SDL_QUIT) {
@@ -2094,13 +2356,38 @@ StartupSelection sui_loop() {
 				if (event.type == frame_event) {
 					needs_render = true;
 				}
+				HandlePotentialShortcutLaunch(event, ui);
 			}
 		}
 		if (needs_render) {
 			ImGui_ImplSDLRenderer2_NewFrame();
 			ImGui_ImplSDL2_NewFrame();
 			ImGui::NewFrame();
-			ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+			
+			ImGuiViewport* viewport = ImGui::GetMainViewport();
+			{
+				// Dùng DisplaySize — luôn là kích thước SDL window thực tế,
+				// đúng trong cả Split View / Slide Over trên iPadOS.
+				// SDL_GetDisplayUsableBounds trả về bounds màn hình vật lý,
+				// sai trong mọi windowed/split-screen context.
+				auto& io2 = ImGui::GetIO();
+				viewport->WorkPos  = ImVec2(0.0f, 0.0f);
+				viewport->WorkSize = ImVec2(io2.DisplaySize.x, io2.DisplaySize.y);
+			}
+#ifdef __IOS__
+			{
+				// Đẩy WorkPos và thu hẹp WorkSize để ImGui nằm trong safe area
+				float sT = getSafeTop();
+				float sB = getSafeBottom();
+				float sL = getSafeLeft();
+				float sR = getSafeRight();
+				viewport->WorkPos.x  += sL;
+				viewport->WorkPos.y  += sT;
+				viewport->WorkSize.x -= (sL + sR);
+				viewport->WorkSize.y -= (sT + sB);
+			}
+#endif
+			ImGui::DockSpaceOverViewport(0, viewport, ImGuiDockNodeFlags_PassthruCentralNode);
 			ImGui::SetNextWindowDockID(ImGui::GetCurrentContext()->DockContext.Nodes.Data[0].key, ImGuiCond_FirstUseEver); // TODO: ????????
 			ui.Render();
 			// static std::once_flag size_once;
@@ -2113,13 +2400,31 @@ StartupSelection sui_loop() {
 			if (once && !std::filesystem::exists("locale.txt")) {
 				if (languages.empty()) {
 					const std::string locales_dir = "./locales/";
+#if defined(__ANDROID__)
+					// Android assets cannot be listed via directory_iterator.
+					// build.gradle writes locales/index.txt with one "<stem>.lc" per line.
+					const std::string index_path = locales_dir + "index.txt";
+					if (std::filesystem::exists(index_path)) {
+						std::ifstream idx(index_path);
+						std::string line;
+						while (std::getline(idx, line)) {
+							if (!line.empty()) {
+								auto dot = line.rfind(".lc");
+								if (dot != std::string::npos && dot == line.size() - 3)
+									line = line.substr(0, dot);
+								languages.push_back(line);
+							}
+						}
+					}
+#else
 					if (std::filesystem::exists(locales_dir)) {
 						for (const auto& entry : std::filesystem::directory_iterator(locales_dir)) {
-							if (entry.is_regular_file()) {
+							if (entry.is_regular_file() && entry.path().extension() == ".lc") {
 								languages.push_back(entry.path().stem().string());
 							}
 						}
 					}
+#endif
 					if (languages.empty()) {
 						languages.push_back("en_US");
 					}

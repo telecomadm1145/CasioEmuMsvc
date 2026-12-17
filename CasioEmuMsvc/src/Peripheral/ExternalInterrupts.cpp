@@ -1,4 +1,4 @@
-﻿#include "ExternalInterrupts.hpp"
+#include "ExternalInterrupts.hpp"
 
 #include "Logger.hpp"
 #include "Chipset/MMU.hpp"
